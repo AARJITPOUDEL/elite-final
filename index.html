@@ -242,6 +242,13 @@
   #toast.bad > .ic{color:var(--red)}
 
   #printArea{display:none}
+  input[type=checkbox].sw{appearance:none;-webkit-appearance:none;width:38px;height:22px;accent-color:auto;border:0;border-radius:999px;background:var(--border);position:relative;cursor:pointer;transition:background .15s;flex-shrink:0;margin:0;padding:0}
+  input[type=checkbox].sw::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2);transition:transform .15s}
+  input[type=checkbox].sw:checked{background:var(--primary)}
+  input[type=checkbox].sw:checked::after{transform:translateX(16px)}
+  [data-theme="dark"] input[type=checkbox].sw:checked::after{background:var(--primary-fg)}
+  .t td.wrap{white-space:normal;line-height:1.45}
+  .newparty{font-size:12.5px;color:var(--amber);margin-top:6px}
 
   /* thin loading bar at the very top while changes are being saved */
   #topbar{position:fixed;top:0;left:0;right:0;height:3px;z-index:500;overflow:hidden;opacity:0;transition:opacity .2s;pointer-events:none}
@@ -331,10 +338,12 @@
       <div class="nav-l">Menu</div>
       <button class="nav-i" data-tab="students"><i data-ic="cap"></i><span>Admissions</span><span class="nav-count" id="dueBadge" hidden></span></button>
       <button class="nav-i" data-tab="staff"><i data-ic="briefcase"></i><span>Staff &amp; Salary</span><span class="nav-count" id="salaryBadge" hidden></span></button>
-      <button class="nav-i" data-tab="grocery"><i data-ic="basket"></i><span>Grocery</span><span class="nav-count" id="groceryBadge" hidden></span></button>
+      <button class="nav-i" data-tab="grocery"><i data-ic="file"></i><span>Bills</span><span class="nav-count" id="groceryBadge" hidden></span></button>
       <button class="nav-i" data-tab="clothing"><i data-ic="shirt"></i><span>Clothing</span></button>
       <button class="nav-i" data-tab="billing"><i data-ic="wallet"></i><span>Income &amp; Expenses</span></button>
+      <div class="nav-l" id="adminLabel">Admin</div>
       <button class="nav-i" data-tab="history"><i data-ic="history"></i><span>Activity</span></button>
+      <button class="nav-i" data-tab="perms"><i data-ic="lock"></i><span>Permissions</span></button>
     </nav>
     <div class="side-foot">
       <a class="nav-i" id="sheetLink" target="_blank" rel="noopener"><i data-ic="sheet"></i><span>Open Google Sheet</span></a>
@@ -390,19 +399,22 @@
       <div id="sfPage" hidden></div>
     </section>
 
-    <!-- GROCERY -->
+    <!-- BILLS -->
     <section id="tab-grocery" hidden>
       <div id="grListView">
         <div class="page-h">
-          <div><h1>Grocery</h1><p>Suppliers, their bills and what you have paid them.</p></div>
+          <div><h1>Bills</h1><p>Repairs, purchases, groceries and other bills, by party.</p></div>
           <div class="sp"></div>
           <button class="btn ghost" data-act="newParty"><i data-ic="plus"></i>Add party</button>
+          <button class="btn" data-act="newBill"><i data-ic="plus"></i>New bill</button>
         </div>
         <div class="stats" id="grStrip"></div>
         <div class="toolbar">
+          <div class="tabs" id="grView"></div>
           <div class="tabs" id="grChips"></div>
+          <select id="grCat" style="width:auto;height:38px"></select>
           <div class="sp"></div>
-          <div class="searchbox"><i data-ic="search"></i><input id="grQ" placeholder="Search company or item…"></div>
+          <div class="searchbox"><i data-ic="search"></i><input id="grQ" placeholder="Search party, item or bill…"></div>
         </div>
         <div class="tcard" id="grList"></div>
       </div>
@@ -479,12 +491,21 @@
         <button class="btn outline" data-act="backupNow"><i data-ic="cloud"></i>Back up now</button>
       </div>
       <div class="toolbar">
-        <div class="tabs" id="hiChips"></div>
+        <div class="tabs" id="hiActs"></div>
+        <select id="hiUserSel" style="width:auto;height:38px"></select>
         <div class="sp"></div>
-        <div class="searchbox"><i data-ic="search"></i><input id="hiQ" placeholder="Search activity…"></div>
+        <div class="searchbox"><i data-ic="search"></i><input id="hiQ" placeholder="Search name, receipt, amount…"></div>
       </div>
       <div class="tcard" id="hiList"></div>
-      <p class="hint" style="margin-top:12px">Showing the latest 600 actions. The full log is in the “Activity Log” tab of the Google Sheet; deleted records are kept in “Deleted Records”.</p>
+      <p class="hint" style="margin-top:12px">Showing the latest 1000 actions. The full log is in the “Activity Log” tab of the Google Sheet; every deleted record is copied to “Deleted Records”.</p>
+    </section>
+
+    <!-- PERMISSIONS (admin) -->
+    <section id="tab-perms" hidden>
+      <div class="page-h">
+        <div><h1>Permissions</h1><p>Choose what each user can see and do. The admin can always do everything.</p></div>
+      </div>
+      <div id="permsBody"></div>
     </section>
   </div></main>
 </div>
@@ -496,6 +517,7 @@
 <div id="printArea"></div>
 <datalist id="stOptions"></datalist>
 <datalist id="itemOptions"></datalist>
+<datalist id="partyOptions"></datalist>
 
 <script>
 /* ═══════════════════ ICONS (Lucide, MIT) ═══════════════════ */
@@ -535,6 +557,8 @@ const ICONS = {
   briefcase:'<path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/><rect width="20" height="14" x="2" y="6" rx="2"/>',
   phone:'<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
   file:'<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M16 13H8"/><path d="M16 17H8"/><path d="M10 9H8"/>',
+  lock:'<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  tag:'<path d="M12.586 2.586A2 2 0 0 0 11.172 2H4a2 2 0 0 0-2 2v7.172a2 2 0 0 0 .586 1.414l8.704 8.704a2.426 2.426 0 0 0 3.42 0l6.58-6.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="7.5" cy="7.5" r=".5" fill="currentColor"/>',
   inbox:'<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>'
 };
 const ic = (n, cls = "") => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ""}</svg>`;
@@ -613,7 +637,8 @@ let DATA = null, FEES = {};
 let busy = 0, lastOk = 0, lastErr = "";
 const V = { tab: store.get("egm_tab") || "students", studentId: null, stFilter: "active", stQ: "",
             clFilter: "all", clQ: "", blRange: "all", blQ: "", blEdit: null, hiUser: "", hiQ: "",
-            trFilter: "", staffId: null, sfFilter: "active", sfQ: "", partyId: null, grFilter: "all", grQ: "" };
+            trFilter: "", staffId: null, sfFilter: "active", sfQ: "", partyId: null, grFilter: "all", grQ: "",
+            grView: "parties", grCat: "", hiAct: "all" };
 let SAL = {}, GRO = {};
 
 /* ═══════════════════ SERVER CALLS ═══════════════════ */
@@ -699,6 +724,10 @@ async function pump(){
     if (r && r.ok) {
       if (it.tempId && r.id) {
         IDMAP[it.tempId] = r.id;
+        if (it.key === "groceryTx" && it.payload.newPartyName) {        // the party made together with this bill
+          const g = (r.data.grocery || []).find(x => x.company.toLowerCase() === String(it.payload.newPartyName).toLowerCase());
+          if (g) { IDMAP[it.tempId + "-g"] = g.id; if (V.partyId === it.tempId + "-g") V.partyId = g.id; }
+        }
         ["studentId", "staffId", "partyId", "blEdit"].forEach(k => { if (V[k] === it.tempId) V[k] = r.id; });
       }
       saveQ(); lastOk = Date.now(); lastErr = ""; offlineToast = false;
@@ -730,26 +759,42 @@ function hideTmp(){
   const w = document.createTreeWalker($("appView"), NodeFilter.SHOW_TEXT);
   let t; while ((t = w.nextNode())) if (t.nodeValue.indexOf("tmp-") >= 0) t.nodeValue = t.nodeValue.replace(/tmp-[0-9]+(-p)?/g, "saving…");
 }
-new MutationObserver(() => { if (Q.length) hideTmp(); }).observe($("appView"), { childList: true, subtree: true });
+new MutationObserver(() => { if (Q.length) hideTmp(); applyPerms(); }).observe($("appView"), { childList: true, subtree: true });
 
 /* show a change on screen before Google confirms it */
 function previewApply(D, it){
   const me = D.user || "", now = new Date().toISOString().slice(0, 16).replace("T", " ");
   if (!D[it.key]) return;
   if (it.fn === "deleteRecord") {
-    const id = realId(it.payload);
+    const obj = it.payload && typeof it.payload === "object", id = realId(obj ? it.payload.id : it.payload), all = obj && it.payload.all;
+    const unlink = ids => { D.billing = D.billing.filter(b => ids.indexOf(b.link) < 0); };
     D[it.key] = D[it.key].filter(x => x.id !== id);
-    D.billing = D.billing.filter(b => b.link !== id);
+    unlink([id]);
     if (it.key === "clothing") D.payments = D.payments.filter(p => p.refId !== id);
+    if (all && it.key === "students") {
+      const cids = D.clothing.filter(c => c.studentId === id).map(c => c.id);
+      const gone = D.payments.filter(p => p.studentId === id || cids.indexOf(p.refId) >= 0).map(p => p.id);
+      D.payments = D.payments.filter(p => gone.indexOf(p.id) < 0); D.clothing = D.clothing.filter(c => c.studentId !== id); unlink(gone);
+    }
+    if (all && it.key === "staff") { const gone = D.salary.filter(p => p.staffId === id).map(p => p.id); D.salary = D.salary.filter(p => p.staffId !== id); unlink(gone); }
+    if (all && it.key === "grocery") { const gone = D.groceryTx.filter(t => t.partyId === id).map(t => t.id); D.groceryTx = D.groceryTx.filter(t => t.partyId !== id); unlink(gone); }
     refreshSales(D);
     return;
   }
   if (it.fn !== "saveRecord") return;
   const rec = resolveIds(it.payload), list = D[it.key];
   let o;
+  if (it.key === "groceryTx" && !rec.partyId && rec.newPartyName) {          // a bill for a party that is being created
+    let g = D.grocery.find(x => x.company.toLowerCase() === String(rec.newPartyName).toLowerCase());
+    if (!g) { g = { id: realId(it.tempId + "-g"), company: rec.newPartyName, items: "", phone: rec.newPartyPhone || "", notes: "", createdBy: me, createdAt: now }; D.grocery.push(g); }
+    rec.partyId = g.id;
+  }
   if (rec.id) { o = list.find(x => x.id === rec.id); if (!o) return; Object.assign(o, rec, { updatedBy: me, updatedAt: now }); }
   else { o = Object.assign({ createdBy: me, createdAt: now, updatedBy: "", updatedAt: "" }, rec, { id: it.tempId }); list.push(o); }
   derive(D, it.key, o);
+  if (it.key === "groceryTx" && !rec.id && o.type === "Purchase" && Number(rec.payNow) > 0)
+    D.groceryTx.push({ id: o.id + "-p", date: o.date, partyId: o.partyId, partyName: o.partyName, type: "Payment", amount: Number(rec.payNow),
+                       details: "Paid for this bill", method: rec.payMethod || "Cash", remarks: "", category: "", createdBy: me, createdAt: now });
   if (it.key === "clothing" && !rec.id && Number(rec.payNow) > 0)
     D.payments.push({ id: o.id + "-p", date: o.date, kind: "Clothing", studentId: o.studentId, studentName: o.studentName, refId: o.id,
                       amount: Number(rec.payNow), method: rec.payMethod || "Cash", remarks: "", months: "", createdBy: me, createdAt: now });
@@ -767,7 +812,7 @@ function derive(D, k, o){
     else { o.kind = "Monthly Fee"; const st = D.students.find(x => x.id === o.studentId); o.studentName = st ? st.name : ""; }
   }
   if (k === "salary") { o.months = o.months || ""; const sf = D.staff.find(x => x.id === o.staffId); o.staffName = sf ? sf.name : ""; }
-  if (k === "groceryTx") { o.type = o.type === "Payment" ? "Payment" : "Purchase"; const g = D.grocery.find(x => x.id === o.partyId); o.partyName = g ? g.company : ""; }
+  if (k === "groceryTx") { o.type = o.type === "Payment" ? "Payment" : "Purchase"; o.category = o.type === "Purchase" ? (o.category || "Other") : ""; const g = D.grocery.find(x => x.id === o.partyId); o.partyName = g ? g.company : ""; }
   if (k === "clothing") {
     o.qty = parseInt(o.qty, 10) || 1; o.price = n(o.price); o.total = r2(o.qty * o.price);
     const st = o.studentId ? D.students.find(x => x.id === o.studentId) : null;
@@ -879,15 +924,18 @@ function renderAll(){
   $("meAvatar").textContent = initials(DATA.user.replace(/_/g, " "));
   $("sheetLink").href = DATA.sheetUrl || "#";
   $("stOptions").innerHTML = DATA.students.filter(s => s.status !== "Left").map(s => `<option value="${esc(s.name)} (${esc(s.id)})">`).join("");
+  $("partyOptions").innerHTML = DATA.grocery.map(g => `<option value="${esc(g.company)}">`).join("");
   $("itemOptions").innerHTML = [...new Set(DATA.clothing.map(c => c.item))].sort().map(n => `<option value="${esc(n)}">`).join("");
   $("bNames").innerHTML = [...new Set(DATA.billing.filter(b => !b.link).map(b => b.name))].sort().map(n => `<option value="${esc(n)}">`).join("");
   renderDueBar();
   showTab(V.tab, true);
 }
 function showTab(t, keep){
+  if (!tabAllowed(t)) t = ["students", "clothing", "grocery", "staff", "billing"].find(tabAllowed) || "students";
   V.tab = t; store.set("egm_tab", t);
   document.querySelectorAll(".nav-i[data-tab]").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
-  ["students","staff","grocery","clothing","billing","history"].forEach(k => $("tab-" + k).hidden = k !== t);
+  ["students","staff","grocery","clothing","billing","history","perms"].forEach(k => $("tab-" + k).hidden = k !== t);
+  if (t === "perms") renderPerms();
   if (t === "students") renderStudents();
   if (t === "staff") renderStaff();
   if (t === "grocery") renderGrocery();
@@ -896,6 +944,35 @@ function showTab(t, keep){
   if (t === "history") renderHistory();
   if (!keep) window.scrollTo(0, 0);
 }
+/* ───── what this user may do (the server checks the same rules) ───── */
+const can = (sec, w) => !!(DATA && (DATA.admin || (DATA.perms && DATA.perms[sec] && DATA.perms[sec][w || "view"])));
+const TAB_SEC = { students: "students", staff: "staff", grocery: "bills", clothing: "clothing", billing: "billing", history: "admin", perms: "admin" };
+const tabAllowed = t => TAB_SEC[t] === "admin" ? !!(DATA && DATA.admin) : can(TAB_SEC[t]);
+const paySec = id => { const p = DATA.payments.find(x => x.id === id); return p && p.kind === "Clothing" ? "clothing" : "students"; };
+const NEED = {
+  newStudent: "students:edit", editStudent: "students:edit", payFee: "students:edit", deleteStudent: "students:del", printDues: "students:view",
+  editPayment: id => paySec(id) + ":edit", deletePayment: id => paySec(id) + ":del",
+  sellClothing: "clothing:edit", editClothing: "clothing:edit", payClothing: "clothing:edit", deleteClothing: "clothing:del",
+  newStaff: "staff:edit", editStaff: "staff:edit", paySalary: "staff:edit", editSalary: "staff:edit", deleteSalary: "staff:del", deleteStaff: "staff:del",
+  newParty: "bills:edit", newBill: "bills:edit", addBill: "bills:edit", payParty: "bills:edit", editParty: "bills:edit", editGTx: "bills:edit",
+  deleteGTx: "bills:del", deleteParty: "bills:del",
+  blEdit: "billing:edit", blDelete: "billing:del", printBilling: "billing:view", importOld: "admin", backupNow: "admin"
+};
+function allowed(act, id){
+  let n = NEED[act]; if (typeof n === "function") n = n(id);
+  if (!n || !DATA) return true;
+  if (n === "admin") return !!DATA.admin;
+  const [sec, w] = n.split(":"); return can(sec, w);
+}
+function applyPerms(){
+  if (!DATA) return;
+  document.querySelectorAll("#appView [data-act]").forEach(el => { if (!allowed(el.dataset.act, el.dataset.id)) el.hidden = true; });
+  document.querySelectorAll(".nav-i[data-tab]").forEach(el => el.hidden = !tabAllowed(el.dataset.tab));
+  $("adminLabel").hidden = !DATA.admin;
+  $("sheetLink").hidden = !DATA.admin;
+  $("blFormCard").hidden = !can("billing", "edit");
+}
+
 const tabsHtml = (act, items, cur) => items.map(([k, l]) => `<button class="${cur === k ? "on" : ""}" data-act="${act}" data-id="${esc(k)}">${l}</button>`).join("");
 
 /* ---------- fee due alert ---------- */
@@ -919,17 +996,17 @@ function renderDueBar(){
     .concat(sal.map(sf => { const f = SAL[sf.id]; return { late: f.lateDays, html: dueRow(sf.name, `Salary · ${sf.position || sf.id}`, lateText(f), "red", f.outstanding,
       `<button class="btn outline sm hide-s" data-act="openStaff" data-id="${esc(sf.id)}">View</button><button class="btn sm danger" data-act="paySalary" data-id="${esc(sf.id)}">Pay salary</button>`) }; }))
     .sort((a, b) => b.late - a.late)
-    .concat(gro.map(g => ({ late: -1, html: dueRow(g.company, `Grocery · ${g.phone || g.id}`, "Balance to pay", "amber", GRO[g.id].balance,
+    .concat(gro.map(g => ({ late: -1, html: dueRow(g.company, `Bills · ${g.phone || g.id}`, "Balance to pay", "amber", GRO[g.id].balance,
       `<button class="btn outline sm hide-s" data-act="openParty" data-id="${esc(g.id)}">View</button><button class="btn sm outline" data-act="payParty" data-id="${esc(g.id)}">Pay</button>`) })));
   const parts = [fees.length ? `${fees.length} student fee${fees.length > 1 ? "s" : ""} · ${money(sum(fees, s => FEES[s.id].outstanding))} to collect` : "",
                  sal.length ? `${sal.length} salar${sal.length > 1 ? "ies" : "y"} · ${money(sum(sal, x => SAL[x.id].outstanding))} to pay` : "",
-                 gro.length ? `${gro.length} grocery balance${gro.length > 1 ? "s" : ""} · ${money(sum(gro, g => GRO[g.id].balance))}` : ""].filter(Boolean);
+                 gro.length ? `${gro.length} bill balance${gro.length > 1 ? "s" : ""} · ${money(sum(gro, g => GRO[g.id].balance))}` : ""].filter(Boolean);
   const jump = (n, act, label) => n ? `<button class="btn outline sm" data-act="${act}">${label} ${n}</button>` : "";
   $("dueBar").innerHTML = `<div class="alert">
     <div class="alert-h">${ic("alert")}
       <div><div class="alert-t">Payments due</div><div class="alert-d">${parts.join(" &nbsp;·&nbsp; ")}</div></div>
       <div class="sp"></div>
-      ${jump(fees.length, "viewDue", "Fees")}${jump(sal.length, "viewSalaryDue", "Salary")}${jump(gro.length, "viewGroceryDue", "Grocery")}
+      ${jump(fees.length, "viewDue", "Fees")}${jump(sal.length, "viewSalaryDue", "Salary")}${jump(gro.length, "viewGroceryDue", "Bills")}
       ${fees.length ? `<button class="btn outline sm hide-s" data-act="printDues" title="Print fee due list">${ic("printer")}</button>` : ""}
     </div>
     <div class="alert-list">${rows.slice(0, 5).map(r => r.html).join("")}</div>
@@ -1001,6 +1078,7 @@ function renderStudentPage(){
         <div class="meta"><span>${esc(s.id)}</span><span>·</span><span>${esc(s.phone)}</span>${s.status === "Left" ? `<span class="bd">Left ${fmtD(s.leftDate)}</span>` : feeBadge(f)}</div>
       </div>
       <div class="sp-actions">
+        <button class="icon-btn del" title="Delete student" data-act="deleteStudent" data-id="${esc(s.id)}" style="width:40px;height:40px">${ic("trash")}</button>
         <button class="btn outline" data-act="editStudent" data-id="${esc(s.id)}">${ic("pencil")}Edit</button>
         <button class="btn outline" data-act="sellClothing" data-id="${esc(s.id)}">${ic("shirt")}Sell clothing</button>
         <button class="btn" data-act="payFee" data-id="${esc(s.id)}">${ic("cash")}Receive payment</button>
@@ -1124,7 +1202,7 @@ function renderStaffPage(){
         <div class="meta"><span>${esc(x.position || "Staff")}</span><span>·</span><span>${esc(x.phone || x.id)}</span>${x.status === "Left" ? `<span class="bd">Left ${fmtD(x.leftDate)}</span>` : feeBadge(f)}</div>
       </div>
       <div class="sp-actions">
-        ${pays.length ? "" : `<button class="icon-btn del" title="Delete staff" data-act="deleteStaff" data-id="${esc(x.id)}" style="width:40px;height:40px">${ic("trash")}</button>`}
+        <button class="icon-btn del" title="Delete staff" data-act="deleteStaff" data-id="${esc(x.id)}" style="width:40px;height:40px">${ic("trash")}</button>
         <button class="btn outline" data-act="editStaff" data-id="${esc(x.id)}">${ic("pencil")}Edit</button>
         <button class="btn" data-act="paySalary" data-id="${esc(x.id)}">${ic("cash")}Pay salary</button>
       </div>
@@ -1180,34 +1258,49 @@ function renderStaffPage(){
     </div>`;
 }
 
-/* ---------- grocery ---------- */
+/* ---------- bills ---------- */
+const CATS = () => (DATA && DATA.categories) || ["Grocery", "Repair & maintenance", "Purchase / equipment", "Utilities", "Rent", "Transport", "Other"];
 function renderGrocery(){
   if (V.partyId && DATA.grocery.some(g => g.id === V.partyId)) { renderPartyPage(); return; }
   V.partyId = null;
   $("grListView").hidden = false; $("grPage").hidden = true;
-  const all = DATA.grocery;
-  const owing = all.filter(g => GRO[g.id].balance > 0);
-  $("grChips").innerHTML = tabsHtml("grFilter", [["all", `All ${all.length}`], ["due", `Balance due ${owing.length}`], ["settled", `Settled ${all.length - owing.length}`]], V.grFilter);
+  const all = DATA.grocery, owing = all.filter(g => GRO[g.id].balance > 0);
+  $("grView").innerHTML = tabsHtml("grView", [["parties", "By party"], ["entries", "All bills"]], V.grView);
+  $("grChips").innerHTML = V.grView === "parties"
+    ? tabsHtml("grFilter", [["all", `All ${all.length}`], ["due", `Balance due ${owing.length}`], ["settled", `Settled ${all.length - owing.length}`]], V.grFilter) : "";
+  $("grChips").hidden = V.grView !== "parties";
+  $("grCat").innerHTML = `<option value="">All categories</option>` + CATS().map(c => `<option ${V.grCat === c ? "selected" : ""}>${esc(c)}</option>`).join("");
+  const inCat = t => !V.grCat || (t.type === "Purchase" && t.category === V.grCat);
+  const bills = DATA.groceryTx.filter(t => t.type === "Purchase" && inCat(t));
   const bal = sum(all, g => GRO[g.id].balance);
   $("grStrip").innerHTML = `
-    <div class="card stat"><div class="l">${ic("file")}Total payable</div><div class="v">${money(sum(all, g => GRO[g.id].payable))}</div><div class="s">All bills</div></div>
-    <div class="card stat"><div class="l">${ic("checkc")}Total paid</div><div class="v">${money(sum(all, g => GRO[g.id].paid))}</div><div class="s">All payments</div></div>
+    <div class="card stat"><div class="l">${ic("file")}${V.grCat ? esc(V.grCat) : "Total billed"}</div><div class="v">${money(sum(bills, t => t.amount))}</div><div class="s">${bills.length} bill${bills.length === 1 ? "" : "s"}${monthBills(bills)}</div></div>
+    <div class="card stat"><div class="l">${ic("checkc")}Total paid</div><div class="v">${money(sum(all, g => GRO[g.id].paid))}</div><div class="s">All parties</div></div>
     <div class="card stat" style="${bal > 0 ? "border-color:var(--red-line);background:var(--red-soft)" : ""}"><div class="l ${bal > 0 ? "neg" : ""}">${ic(bal > 0 ? "alert" : "checkc")}Balance to pay</div><div class="v ${bal > 0 ? "neg" : ""}">${money(bal)}</div><div class="s ${bal > 0 ? "neg" : ""}">${owing.length ? owing.length + " part" + (owing.length > 1 ? "ies" : "y") + " to pay" : "All settled"}</div></div>`;
   const q = V.grQ.trim().toLowerCase();
+  if (V.grView === "entries") {
+    const list = DATA.groceryTx.filter(t => inCat(t) && (!q || [t.partyName, t.details, t.remarks, t.category, t.id, t.method].join(" ").toLowerCase().includes(q)))
+      .sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
+    $("grList").innerHTML = list.length ? txTable(list, true)
+      : emptyBox("file", DATA.groceryTx.length ? "Nothing found" : "No bills yet", DATA.groceryTx.length ? "Try a different category or search." : "Record repairs, purchases and other bills here.",
+                 DATA.groceryTx.length ? "" : `<button class="btn" data-act="newBill">${ic("plus")}New bill</button>`);
+    return;
+  }
   const list = all.filter(g => {
     if (V.grFilter === "due" && !(GRO[g.id].balance > 0)) return false;
     if (V.grFilter === "settled" && GRO[g.id].balance > 0) return false;
-    return !q || [g.company, g.items, g.phone, g.id].join(" ").toLowerCase().includes(q);
+    if (V.grCat && !GRO[g.id].tx.some(inCat)) return false;
+    return !q || [g.company, g.items, g.phone, g.id].concat(GRO[g.id].tx.map(t => t.details)).join(" ").toLowerCase().includes(q);
   }).sort((a, b) => (GRO[b.id].balance > 0) - (GRO[a.id].balance > 0) || GRO[b.id].balance - GRO[a.id].balance || a.company.localeCompare(b.company));
   if (!list.length) {
     $("grList").innerHTML = all.length ? emptyBox("search", "Nothing found", "Try a different filter or search.")
-      : emptyBox("basket", "No parties yet", "Add a supplier to start recording bills and payments.", `<button class="btn outline" data-act="newParty">${ic("plus")}Add party</button>`);
+      : emptyBox("file", "No bills yet", "Record repairs, purchases, groceries and other bills. The party is created as you type its name.", `<button class="btn" data-act="newBill">${ic("plus")}New bill</button>`);
     return;
   }
-  $("grList").innerHTML = `<table class="t"><thead><tr><th>Company</th><th class="hide-s">Contact</th><th class="r">Payable</th><th class="r hide-s">Paid</th><th class="r">Balance</th><th class="hide-s">Last payment</th><th style="width:40px"></th></tr></thead><tbody>
-    ${list.map(g => { const t = GRO[g.id]; return `
+  $("grList").innerHTML = `<table class="t"><thead><tr><th>Party</th><th class="hide-s">Contact</th><th class="r">Billed</th><th class="r hide-s">Paid</th><th class="r">Balance</th><th class="hide-s">Last payment</th><th style="width:40px"></th></tr></thead><tbody>
+    ${list.map(g => { const t = GRO[g.id]; const cats = [...new Set(t.tx.filter(x => x.category).map(x => x.category))].slice(0, 3); return `
     <tr class="click" data-act="openParty" data-id="${esc(g.id)}">
-      <td><div class="person"><div class="avatar">${esc(initials(g.company))}</div><div style="min-width:0"><div class="strong">${esc(g.company)}</div><div class="sub">${esc(g.items) || g.id}</div></div></div></td>
+      <td><div class="person"><div class="avatar">${esc(initials(g.company))}</div><div style="min-width:0"><div class="strong">${esc(g.company)}</div><div class="sub">${esc(g.items || cats.join(", ") || g.id)}</div></div></div></td>
       <td class="hide-s nw">${esc(g.phone) || "—"}</td>
       <td class="r num nw">${money(t.payable)}</td>
       <td class="r num nw hide-s">${money(t.paid)}</td>
@@ -1216,15 +1309,36 @@ function renderGrocery(){
       <td class="muted">${ic("chevron")}</td>
     </tr>`; }).join("")}</tbody></table>`;
 }
-
+function monthBills(bills){
+  const m = today().slice(0, 7), n = sum(bills.filter(t => t.date.slice(0, 7) === m), t => t.amount);
+  return n ? ` · ${money(n)} this month` : "";
+}
+/* bills and payments as a table (on a party page, or all bills across parties) */
+function txTable(rows, withParty){
+  let run = 0;
+  const bal = {};
+  if (!withParty) rows.slice().sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)).forEach(x => { run = r2(run + (x.type === "Purchase" ? x.amount : -x.amount)); bal[x.id] = run; });
+  return `<table class="t"><thead><tr><th>Date</th>${withParty ? "<th>Party</th>" : ""}<th>Type</th><th>Details</th><th class="r">Bill</th><th class="r">Paid</th>${withParty ? "" : '<th class="r">Balance</th>'}<th class="hide-s">By</th><th></th></tr></thead><tbody>
+    ${rows.map(x => `<tr>
+      <td class="nw">${fmtD(x.date)}</td>
+      ${withParty ? `<td><a href="#" data-act="openParty" data-id="${esc(x.partyId)}" class="strong" style="text-decoration:none">${esc(x.partyName)}</a></td>` : ""}
+      <td>${x.type === "Payment" ? `<span class="bd green">Payment</span>` : `<span class="bd">${esc(x.category || "Bill")}</span>`}</td>
+      <td class="wrap">${x.details ? esc(x.details) : x.type === "Payment" ? `Paid by ${esc(x.method || "Cash")}` : '<span class="muted">—</span>'}${(x.details && x.method) || x.remarks ? `<div class="sub">${[x.details ? x.method : "", x.remarks].filter(Boolean).map(esc).join(" · ")}</div>` : ""}</td>
+      <td class="r num nw">${x.type === "Purchase" ? money(x.amount) : ""}</td>
+      <td class="r num nw pos">${x.type === "Payment" ? money(x.amount) : ""}</td>
+      ${withParty ? "" : `<td class="r num nw strong">${money(bal[x.id])}</td>`}
+      <td class="hide-s">${esc(x.createdBy)}${x.updatedBy ? `<div class="sub">edited by ${esc(x.updatedBy)}</div>` : ""}</td>
+      <td><div class="acts">
+        <button class="icon-btn" title="Edit" data-act="editGTx" data-id="${esc(x.id)}">${ic("pencil")}</button>
+        <button class="icon-btn del" title="Delete" data-act="deleteGTx" data-id="${esc(x.id)}">${ic("trash")}</button>
+      </div></td></tr>`).join("")}</tbody></table>`;
+}
 function renderPartyPage(){
   const g = DATA.grocery.find(x => x.id === V.partyId), t = GRO[g.id];
   $("grListView").hidden = true; $("grPage").hidden = false;
-  let run = 0;
-  const rows = t.tx.slice().sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
-    .map(x => { run = r2(run + (x.type === "Purchase" ? x.amount : -x.amount)); return { x, run }; }).reverse();
+  const rows = t.tx.slice().sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
   $("grPage").innerHTML = `
-    <button class="back" data-act="backGrocery">${ic("back")}Grocery</button>
+    <button class="back" data-act="backGrocery">${ic("back")}Bills</button>
     <div class="sp-head">
       <div class="avatar lg">${esc(initials(g.company))}</div>
       <div class="grow">
@@ -1232,35 +1346,22 @@ function renderPartyPage(){
         <div class="meta">${g.phone ? `<span>${esc(g.phone)}</span><span>·</span>` : ""}<span>${esc(g.items) || g.id}</span></div>
       </div>
       <div class="sp-actions">
-        ${t.tx.length ? `<button class="icon-btn" title="Print statement" data-act="printParty" data-id="${esc(g.id)}" style="width:40px;height:40px">${ic("printer")}</button>`
-                      : `<button class="icon-btn del" title="Delete party" data-act="deleteParty" data-id="${esc(g.id)}" style="width:40px;height:40px">${ic("trash")}</button>`}
+        <button class="icon-btn del" title="Delete party" data-act="deleteParty" data-id="${esc(g.id)}" style="width:40px;height:40px">${ic("trash")}</button>
+        ${t.tx.length ? `<button class="icon-btn" title="Print statement" data-act="printParty" data-id="${esc(g.id)}" style="width:40px;height:40px">${ic("printer")}</button>` : ""}
         <button class="btn outline" data-act="editParty" data-id="${esc(g.id)}">${ic("pencil")}Edit</button>
         <button class="btn outline" data-act="addBill" data-id="${esc(g.id)}">${ic("file")}Add bill</button>
         <button class="btn" data-act="payParty" data-id="${esc(g.id)}">${ic("cash")}Make payment</button>
       </div>
     </div>
     <div class="stats">
-      <div class="card stat"><div class="l">${ic("file")}Payable</div><div class="v">${money(t.payable)}</div><div class="s">${t.lastBill ? "Last bill " + fmtD(t.lastBill) : "No bills yet"}</div></div>
+      <div class="card stat"><div class="l">${ic("file")}Billed</div><div class="v">${money(t.payable)}</div><div class="s">${t.lastBill ? "Last bill " + fmtD(t.lastBill) : "No bills yet"}</div></div>
       <div class="card stat"><div class="l">${ic("checkc")}Paid</div><div class="v">${money(t.paid)}</div><div class="s">${t.tx.filter(x => x.type === "Payment").length} payments</div></div>
       <div class="card stat" style="${t.balance > 0 ? "border-color:var(--red-line);background:var(--red-soft)" : ""}"><div class="l ${t.balance > 0 ? "neg" : ""}">${ic(t.balance > 0 ? "alert" : "checkc")}Balance</div><div class="v ${t.balance > 0 ? "neg" : ""}">${money(Math.abs(t.balance))}</div><div class="s ${t.balance > 0 ? "neg" : ""}">${t.balance > 0 ? "Still to pay" : t.balance < 0 ? "Paid in advance" : "Fully settled"}</div></div>
       <div class="card stat"><div class="l">${ic("calendar")}Latest payment</div><div class="v">${t.lastPay ? fmtD(t.lastPay) : "—"}</div><div class="s">${t.lastPay ? daysBetween(t.lastPay, today()) + " days ago" : "No payments yet"}</div></div>
     </div>
     <div class="tcard">
       <div class="card-h" style="padding-bottom:14px"><h3>Bills &amp; payments</h3></div>
-      ${rows.length ? `<table class="t"><thead><tr><th>Date</th><th>Type</th><th>Items / details</th><th class="r">Bill</th><th class="r">Paid</th><th class="r">Balance</th><th class="hide-s">By</th><th></th></tr></thead><tbody>
-        ${rows.map(({ x, run }) => `<tr>
-          <td class="nw">${fmtD(x.date)}</td>
-          <td>${x.type === "Payment" ? `<span class="bd green">Payment</span>` : `<span class="bd">Bill</span>`}</td>
-          <td>${x.details ? esc(x.details) : x.type === "Payment" ? `Paid by ${esc(x.method || "Cash")}` : '<span class="muted">—</span>'}${(x.details && x.method) || x.remarks ? `<div class="sub">${[x.details ? x.method : "", x.remarks].filter(Boolean).map(esc).join(" · ")}</div>` : ""}</td>
-          <td class="r num nw">${x.type === "Purchase" ? money(x.amount) : ""}</td>
-          <td class="r num nw pos">${x.type === "Payment" ? money(x.amount) : ""}</td>
-          <td class="r num nw strong">${money(run)}</td>
-          <td class="hide-s">${esc(x.createdBy)}${x.updatedBy ? `<div class="sub">edited by ${esc(x.updatedBy)}</div>` : ""}</td>
-          <td><div class="acts">
-            <button class="icon-btn" title="Edit" data-act="editGTx" data-id="${esc(x.id)}">${ic("pencil")}</button>
-            <button class="icon-btn del" title="Delete" data-act="deleteGTx" data-id="${esc(x.id)}">${ic("trash")}</button>
-          </div></td></tr>`).join("")}</tbody></table>`
-        : emptyBox("file", "No bills or payments yet", "Use “Add bill” when you buy on credit and “Make payment” when you pay.")}
+      ${rows.length ? txTable(rows, false) : emptyBox("file", "No bills or payments yet", "Use “Add bill” for each bill, and “Make payment” when you pay.")}
     </div>
     <div class="audit" style="border:0">Party added by ${esc(g.createdBy)} · ${fmtDT(g.createdAt)}${g.updatedBy ? ` · last edited by ${esc(g.updatedBy)} · ${fmtDT(g.updatedAt)}` : ""}${g.notes ? `<br>Notes: ${esc(g.notes)}` : ""}</div>`;
 }
@@ -1341,17 +1442,57 @@ function renderBilling(){
 /* ---------- activity ---------- */
 function renderHistory(){
   $("lastBackup").textContent = DATA.lastBackup ? "Last backup " + fmtDT(DATA.lastBackup) : "No backup yet";
-  $("hiChips").innerHTML = tabsHtml("hiUser", [["", "Everyone"]].concat(DATA.users.map(u => [u, esc(u)])), V.hiUser);
+  const GROUPS = { all: "All", Added: "Added", Edited: "Edited", Deleted: "Deleted", signin: "Sign-ins", admin: "Settings & backups" };
+  const groupOf = a => /sign|logged/i.test(a) ? "signin" : ["Added", "Edited", "Deleted"].indexOf(a) >= 0 ? a : "admin";
+  $("hiActs").innerHTML = tabsHtml("hiAct", Object.keys(GROUPS).map(k => [k, GROUPS[k]]), V.hiAct);
+  const users = [...new Set(DATA.users.concat(DATA.log.map(l => l.user)))].filter(Boolean);
+  $("hiUserSel").innerHTML = `<option value="">Everyone</option>` + users.map(u => `<option ${V.hiUser === u ? "selected" : ""}>${esc(u)}</option>`).join("");
   const q = V.hiQ.trim().toLowerCase();
-  const list = DATA.log.filter(l => (!V.hiUser || l.user === V.hiUser) && (!q || [l.user, l.action, l.section, l.id, l.details].join(" ").toLowerCase().includes(q)));
-  const color = { Added: "green", Edited: "amber", Deleted: "red", Imported: "blue", Backup: "blue" };
-  $("hiList").innerHTML = list.length ? `<table class="t"><thead><tr><th>When</th><th>User</th><th>Action</th><th>Details</th></tr></thead><tbody>
+  const list = DATA.log.filter(l => (!V.hiUser || l.user === V.hiUser) && (V.hiAct === "all" || groupOf(l.action) === V.hiAct) &&
+    (!q || [l.user, l.action, l.section, l.id, l.details].join(" ").toLowerCase().includes(q)));
+  const color = { Added: "green", Edited: "amber", Deleted: "red", "Failed sign-in": "red", Permissions: "blue", Imported: "blue", Backup: "blue" };
+  $("hiList").innerHTML = list.length ? `<table class="t"><thead><tr><th style="width:140px">When</th><th style="width:150px">User</th><th style="width:130px">Action</th><th>What happened</th></tr></thead><tbody>
     ${list.map(l => `<tr class="hrow">
       <td class="nw muted">${fmtDT(l.time)}</td>
       <td><div class="person"><div class="avatar" style="width:26px;height:26px;font-size:11px">${esc(initials(l.user.replace(/_/g, " ")))}</div><span class="nw">${esc(l.user)}</span></div></td>
-      <td><span class="bd ${color[l.action] || ""}">${esc(l.action)}</span></td>
-      <td>${l.action === "Logged in" ? '<span class="muted">Signed in</span>' : l.action === "Backup" ? esc(l.details) : `<span class="strong">${esc(l.section)}</span> <span class="muted">·</span> ${esc(l.details)}`}</td>
+      <td><span class="bd ${color[l.action] || ""}">${esc(l.action === "Logged in" ? "Signed in" : l.action)}</span></td>
+      <td class="wrap"><span class="strong">${esc(l.section)}</span>${l.details ? ` <span class="muted">·</span> ${esc(l.details)}` : ""}</td>
     </tr>`).join("")}</tbody></table>` : emptyBox("history", "No activity", "Nothing matches this filter.");
+}
+
+/* ---------- permissions (admin) ---------- */
+function renderPerms(){
+  const users = Object.keys(DATA.permsOthers || {});
+  if (!users.length) { $("permsBody").innerHTML = emptyBox("users", "No other users", "Add users in Code.gs (USERS list)."); return; }
+  const secs = DATA.sections;
+  $("permsBody").innerHTML = users.map(u => { const P = DATA.permsOthers[u]; return `
+    <div class="card section-gap" data-user="${esc(u)}">
+      <div class="card-h"><div class="avatar">${esc(initials(u.replace(/_/g, " ")))}</div><h3>${esc(u)}</h3><div class="sp"></div>
+        <button class="btn sm" data-save-perms="${esc(u)}">Save changes</button></div>
+      <div class="card-b">
+        <table class="t"><thead><tr><th>Section</th><th style="width:120px">Can view</th><th style="width:140px">Can add &amp; edit</th><th style="width:120px">Can delete</th></tr></thead><tbody>
+          ${Object.keys(secs).map(sec => `<tr>
+            <td class="strong">${esc(secs[sec])}</td>
+            ${["view", "edit", "del"].map(w => `<td><input type="checkbox" class="sw" data-sec="${sec}" data-w="${w}" ${P[sec][w] ? "checked" : ""}></td>`).join("")}
+          </tr>`).join("")}
+        </tbody></table>
+        <p class="hint" style="margin-top:12px">Delete needs add &amp; edit, which needs view; switching one on or off updates the others. Activity, Permissions, backups and importing are for the admin only. PINs are changed in Code.gs.</p>
+      </div>
+    </div>`; }).join("");
+  $("permsBody").querySelectorAll(".sw").forEach(sw => sw.onchange = () => {
+    const row = sw.closest("tr"), get = w => row.querySelector(`[data-w=${w}]`);
+    if (sw.checked && sw.dataset.w === "del") { get("edit").checked = true; get("view").checked = true; }
+    if (sw.checked && sw.dataset.w === "edit") get("view").checked = true;
+    if (!sw.checked && sw.dataset.w === "view") { get("edit").checked = false; get("del").checked = false; }
+    if (!sw.checked && sw.dataset.w === "edit") get("del").checked = false;
+  });
+  $("permsBody").querySelectorAll("[data-save-perms]").forEach(b => b.onclick = async () => {
+    const u = b.dataset.savePerms, card = b.closest("[data-user]"), out = {};
+    Object.keys(secs).forEach(sec => { out[sec] = {}; ["view", "edit", "del"].forEach(w => out[sec][w] = card.querySelector(`[data-sec=${sec}][data-w=${w}]`).checked); });
+    b.disabled = true; b.innerHTML = ic("loader", "spin") + "Saving…";
+    try { await call("savePermissions", TOKEN, u, out); toast(`Permissions saved for ${u}. They apply the next time ${u} opens or refreshes the app.`); }
+    catch (e) { toast(e.message, { bad: true }); }
+  });
 }
 
 /* ═══════════════════ DIALOGS ═══════════════════ */
@@ -1684,54 +1825,120 @@ function staffForm(x){
   });
 }
 
-/* ---------- grocery forms ---------- */
+/* ---------- bills forms ---------- */
 function partyForm(g){
   const isNew = !g; g = g || {};
   openForm({
-    title: isNew ? "Add party" : "Edit party", sub: isNew ? "A shop or supplier you buy groceries from." : `${esc(g.id)} · ${esc(g.company)}`,
+    title: isNew ? "Add party" : "Edit party", sub: isNew ? "A shop, company or person you get bills from." : `${esc(g.id)} · ${esc(g.company)}`,
     submit: isNew ? "Save party" : "Save changes",
     body: `<div class="fgrid">
-      ${fld('Company name <span class="req">*</span>', inp("company", g.company, 'maxlength="100"'), "full")}
-      ${fld("Items supplied", inp("items", g.items, 'maxlength="150" placeholder="e.g. Rice, dal, oil, vegetables"'), "full")}
+      ${fld('Party / company name <span class="req">*</span>', inp("company", g.company, 'maxlength="100"'), "full")}
+      ${fld("Supplies / services", inp("items", g.items, 'maxlength="150" placeholder="e.g. Plumbing, electrical, rice and dal"'), "full")}
       ${fld("Contact no.", inp("phone", g.phone, 'type="tel" maxlength="30"'))}
       <div></div>
       ${fld("Notes", `<textarea name="notes" maxlength="400" placeholder="Optional">${esc(g.notes)}</textarea>`, "full")}
     </div>`,
     async onSubmit(v){
-      if (!v.company) throw new Error("Please enter the company name.");
+      if (!v.company) throw new Error("Please enter the party or company name.");
+      if (isNew && DATA.grocery.some(x => x.company.toLowerCase() === v.company.toLowerCase())) throw new Error("A party with this name already exists.");
       const r = save("grocery", isNew ? v : { ...v, id: g.id });
       if (isNew) { V.partyId = r.id; showTab("grocery"); }
       toast(isNew ? `${v.company} added` : "Changes saved");
     }
   });
 }
+/* a bill: from a party page (party known) or from "New bill" (choose or type a party) */
+function billForm(g){
+  const last = DATA.groceryTx.filter(t => t.type === "Purchase").sort((a, b) => (b.createdAt || "").localeCompare(a.createdAt || ""))[0];
+  openForm({
+    title: "New bill", sub: g ? esc(g.company) : "Choose a party from the list, or type a new name to add it.",
+    submit: "Save bill",
+    body: `<div class="fgrid">
+      ${g ? "" : fld('Party <span class="req">*</span>', inp("party", "", 'list="partyOptions" placeholder="e.g. Sharma Hardware"') + '<div class="newparty" id="npHint" hidden>New party: it will be added automatically.</div>', "full")}
+      <div class="full" id="npPhone" hidden>${fld("New party's contact no. (optional)", inp("newPartyPhone", "", 'type="tel" maxlength="30"'))}</div>
+      ${fld("Category", `<select name="category">${CATS().map(c => `<option ${c === ((g && GRO[g.id].tx.filter(t => t.category).pop() || {}).category || (last && last.category) || "Grocery") ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>`)}
+      ${fld("Date", inp("date", today(), 'type="date"'))}
+      ${fld("What was bought or done", inp("details", "", 'maxlength="150" placeholder="e.g. Water pump repair, Bill #45"'), "full")}
+      ${fld('Bill amount (Rs.) <span class="req">*</span>', inp("amount", "", 'type="number" min="0.01" step="0.01"'))}
+      ${fld("Paid now (Rs.)", inp("payNow", "", 'type="number" min="0" step="0.01"') + '<div class="hint">Same as the bill if paid in full; less for part payment; 0 if not paid yet.</div>')}
+      <div class="full" id="bMethod">${fld("Payment method", seg("payMethod", METHODS, "Cash"))}</div>
+      ${fld("Remarks", inp("remarks", "", 'maxlength="150" placeholder="Optional"'), "full")}
+    </div>`,
+    onInit(f){
+      const E = f.elements; let touched = false;
+      E.amount.oninput = () => { if (!touched) E.payNow.value = E.amount.value; upd(); };
+      E.payNow.oninput = () => { touched = true; upd(); };
+      const upd = () => {
+        $("bMethod").hidden = !(Number(E.payNow.value) > 0);
+        if (!g) { const nm = E.party.value.trim(), known = DATA.grocery.some(x => x.company.toLowerCase() === nm.toLowerCase()); $("npHint").hidden = !nm || known; $("npPhone").hidden = !nm || known; }
+      };
+      if (!g) E.party.oninput = upd;
+      upd();
+    },
+    async onSubmit(v){
+      const rec = { type: "Purchase", category: v.category, date: v.date, details: v.details, amount: v.amount, remarks: v.remarks,
+                    payNow: v.payNow === "" ? 0 : Number(v.payNow), payMethod: v.payMethod };
+      if (g) rec.partyId = g.id;
+      else {
+        if (!v.party) throw new Error("Please choose a party, or type a new party name.");
+        const ex = DATA.grocery.find(x => x.company.toLowerCase() === v.party.toLowerCase());
+        if (ex) rec.partyId = ex.id; else { rec.newPartyName = v.party; rec.newPartyPhone = v.newPartyPhone; }
+      }
+      if (!(Number(v.amount) > 0)) throw new Error("Please enter the bill amount.");
+      if (rec.payNow > Number(v.amount)) throw new Error("Paid now can't be more than the bill.");
+      save("groceryTx", rec);
+      const left = r2(Number(v.amount) - rec.payNow);
+      toast(`Bill of ${money(Number(v.amount))} saved` + (left > 0 ? ` · ${money(left)} still to pay` : " · paid in full"));
+    }
+  });
+}
+/* a payment to a party, or editing an existing bill / payment */
 function groceryTxForm(g, x, type){
   const isNew = !x; type = x ? x.type : type;
   const bal = GRO[g.id].balance;
   openForm({
-    title: isNew ? (type === "Payment" ? "Make payment" : "Add bill") : "Edit entry " + x.id,
+    title: isNew ? "Make payment" : (type === "Payment" ? "Edit payment " : "Edit bill ") + x.id,
     sub: esc(g.company),
-    submit: isNew ? (type === "Payment" ? "Save payment" : "Save bill") : "Save changes",
-    body: `${isNew && type === "Payment" ? `<div class="note ${bal > 0 ? "red" : ""}">${ic(bal > 0 ? "alert" : "info")}<div>${bal > 0 ? `Balance to pay: <b>${money(bal)}</b>` : "Nothing is owed to this party right now."}</div></div>` : ""}
+    submit: isNew ? "Save payment" : "Save changes",
+    body: `${isNew ? `<div class="note ${bal > 0 ? "red" : ""}">${ic(bal > 0 ? "alert" : "info")}<div>${bal > 0 ? `Balance to pay: <b>${money(bal)}</b>` : "Nothing is owed to this party right now."}</div></div>` : ""}
       <div class="fgrid">
         ${isNew ? `<input type="hidden" name="type" value="${type}">` : fld("Type", seg("type", ["Purchase", "Payment"], type), "full")}
-        ${fld(type === "Payment" ? "Amount paid (Rs.)" : "Bill amount (Rs.)", inp("amount", isNew ? (type === "Payment" && bal > 0 ? bal : "") : x.amount, 'type="number" min="0.01" step="0.01"'))}
+        <div id="gCat">${fld("Category", `<select name="category">${CATS().map(c => `<option ${x && x.category === c ? "selected" : ""}>${esc(c)}</option>`).join("")}</select>`)}</div>
+        ${fld(type === "Payment" ? "Amount paid (Rs.)" : "Amount (Rs.)", inp("amount", isNew ? (bal > 0 ? bal : "") : x.amount, 'type="number" min="0.01" step="0.01"'))}
         ${fld("Date", inp("date", isNew ? today() : x.date, 'type="date"'))}
-        ${fld("Items / bill no.", inp("details", isNew ? "" : x.details, 'maxlength="150" placeholder="e.g. Bill #45 – rice 2 sacks"'), "full")}
+        ${fld("Details / bill no.", inp("details", isNew ? "" : x.details, 'maxlength="150" placeholder="Optional"'), "full")}
         <div class="full" id="gMethod">${fld("Payment method", seg("method", METHODS, isNew || !x.method ? "Cash" : x.method))}</div>
         ${fld("Remarks", inp("remarks", isNew ? "" : x.remarks, 'maxlength="150" placeholder="Optional"'), "full")}
       </div>`,
     onInit(f){
-      const upd = () => { const t = (f.querySelector("[name=type]:checked") || f.querySelector("[name=type]")).value; $("gMethod").hidden = t !== "Payment"; };
+      const upd = () => { const t = (f.querySelector("[name=type]:checked") || f.querySelector("[name=type]")).value; $("gMethod").hidden = t !== "Payment"; $("gCat").hidden = t === "Payment"; };
       f.querySelectorAll("[name=type]").forEach(r => r.onchange = upd); upd();
     },
     async onSubmit(v){
       if (!(Number(v.amount) > 0)) throw new Error("Please enter the amount.");
-      const rec = { partyId: g.id, type: v.type, amount: v.amount, date: v.date, details: v.details, remarks: v.remarks, method: v.type === "Payment" ? v.method : "" };
+      const rec = { partyId: g.id, type: v.type, amount: v.amount, date: v.date, details: v.details, remarks: v.remarks,
+                    method: v.type === "Payment" ? v.method : "", category: v.type === "Payment" ? "" : v.category };
       if (!isNew) rec.id = x.id;
       save("groceryTx", rec);
-      const after = GRO[g.id].balance;
-      toast(`${v.type === "Payment" ? "Payment" : "Bill"} of ${money(Number(v.amount))} saved · balance ${money(after)}`);
+      toast(`${v.type === "Payment" ? "Payment" : "Bill"} of ${money(Number(v.amount))} saved · balance ${money(GRO[g.id].balance)}`);
+    }
+  });
+}
+
+/* delete a person or party: one click when it has no records, typed confirmation when everything goes with it */
+function deleteWithRecords({ key, id, name, what, linked, after }){
+  if (!linked.length) {
+    confirmBox(`${name} will be removed. A copy is kept in the Deleted Records tab of the Google Sheet.`, "Delete", "danger", `Delete ${what}?`)
+      .then(ok => { if (ok) { remove(key, id); after(); toast(`${name} deleted`); } });
+    return;
+  }
+  openForm({
+    title: `Delete ${what} and all their records?`, sub: esc(name), submit: "Delete everything", cls: "danger",
+    body: `<div class="note red">${ic("alert")}<div>This also deletes:<br>${linked.map(esc).join("<br>")}<br><br>Copies of everything are kept in the Deleted Records tab of the Google Sheet.</div></div>
+      ${fld('Type <b>DELETE</b> to confirm', inp("confirm", "", 'autocomplete="off" placeholder="DELETE"'))}`,
+    async onSubmit(v){
+      if (v.confirm !== "DELETE") throw new Error("Type DELETE in capital letters to confirm.");
+      remove(key, { id, all: true }); after(); toast(`${name} and their records deleted`);
     }
   });
 }
@@ -1823,7 +2030,7 @@ function printParty(id){
   let run = 0;
   const rows = t.tx.slice().sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id)).map((x, i) => {
     run = r2(run + (x.type === "Purchase" ? x.amount : -x.amount));
-    return `<tr><td>${i + 1}</td><td>${fmtD(x.date)}</td><td>${x.type === "Payment" ? "Payment" : "Bill"}</td><td>${esc(x.details)}${x.method ? " (" + esc(x.method) + ")" : ""}</td>
+    return `<tr><td>${i + 1}</td><td>${fmtD(x.date)}</td><td>${x.type === "Payment" ? "Payment" : esc(x.category || "Bill")}</td><td>${esc(x.details)}${x.method ? " (" + esc(x.method) + ")" : ""}</td>
       <td class="r">${x.type === "Purchase" ? num(x.amount) : ""}</td><td class="r">${x.type === "Payment" ? num(x.amount) : ""}</td><td class="r">${num(run)}</td></tr>`;
   }).join("");
   printHTML(`${pHead("Party Statement – " + esc(g.company), `${g.phone ? esc(g.phone) + " · " : ""}Printed ${new Date().toLocaleString()} by ${esc(DATA.user)}`)}
@@ -1917,10 +2124,22 @@ const ACT = {
   openStaff: id => { V.staffId = id; showTab("staff"); },
   backStaff: () => { V.staffId = null; showTab("staff"); },
   editStaff: id => staffForm(DATA.staff.find(x => x.id === id)),
-  deleteStaff: async id => {
+  deleteStaff: id => {
     const x = DATA.staff.find(y => y.id === id); if (!x) return;
-    if (!await confirmBox(`${x.name} (${x.id}) will be removed.`, "Delete", "danger", "Delete this staff member?")) return;
-    try { remove("staff", id); V.staffId = null; showTab("staff"); toast("Staff deleted"); } catch (e) { toast(e.message, { bad: true }); }
+    const sp = DATA.salary.filter(p => p.staffId === id);
+    deleteWithRecords({ key: "staff", id, name: x.name, what: "staff member",
+      linked: sp.length ? [`${sp.length} salary payment(s) totalling ${money(sum(sp, p => p.amount))}`, "their entries in Income & Expenses"] : [],
+      after: () => { V.staffId = null; showTab("staff"); } });
+  },
+  deleteStudent: id => {
+    const s = DATA.students.find(y => y.id === id); if (!s) return;
+    const clo = DATA.clothing.filter(c => c.studentId === id), cids = clo.map(c => c.id);
+    const pays = DATA.payments.filter(p => p.studentId === id || cids.indexOf(p.refId) >= 0);
+    const lines = [];
+    if (pays.length) lines.push(`${pays.length} payment(s) totalling ${money(sum(pays, p => p.amount))}`);
+    if (clo.length) lines.push(`${clo.length} clothing sale(s)`);
+    if (pays.length) lines.push("their entries in Income & Expenses");
+    deleteWithRecords({ key: "students", id, name: s.name, what: "student", linked: lines, after: () => { V.studentId = null; showTab("students"); } });
   },
   paySalary: id => salaryForm(DATA.staff.find(x => x.id === id), null),
   editSalary: id => { const p = DATA.salary.find(x => x.id === id); if (p) salaryForm(DATA.staff.find(x => x.id === p.staffId), p); },
@@ -1932,26 +2151,32 @@ const ACT = {
   slip: id => printSlip(id),
   sfFilter: id => { V.sfFilter = id; renderStaff(); },
   viewSalaryDue: () => { V.staffId = null; V.sfFilter = "due"; showTab("staff"); },
-  /* grocery */
+  /* bills */
   newParty: () => partyForm(null),
+  newBill: () => billForm(null),
   openParty: id => { V.partyId = id; showTab("grocery"); },
   backGrocery: () => { V.partyId = null; showTab("grocery"); },
   editParty: id => partyForm(DATA.grocery.find(g => g.id === id)),
-  deleteParty: async id => {
+  deleteParty: id => {
     const g = DATA.grocery.find(x => x.id === id); if (!g) return;
-    if (!await confirmBox(`${g.company} will be removed.`, "Delete", "danger", "Delete this party?")) return;
-    try { remove("grocery", id); V.partyId = null; showTab("grocery"); toast("Party deleted"); } catch (e) { toast(e.message, { bad: true }); }
+    const tx = DATA.groceryTx.filter(t => t.partyId === id), bills = tx.filter(t => t.type === "Purchase"), pays = tx.filter(t => t.type === "Payment");
+    const lines = [];
+    if (bills.length) lines.push(`${bills.length} bill(s) totalling ${money(sum(bills, t => t.amount))}`);
+    if (pays.length) lines.push(`${pays.length} payment(s) totalling ${money(sum(pays, t => t.amount))}`, "their entries in Income & Expenses");
+    deleteWithRecords({ key: "grocery", id, name: g.company, what: "party", linked: lines, after: () => { V.partyId = null; showTab("grocery"); } });
   },
-  addBill: id => groceryTxForm(DATA.grocery.find(g => g.id === id), null, "Purchase"),
+  addBill: id => billForm(DATA.grocery.find(g => g.id === id)),
   payParty: id => groceryTxForm(DATA.grocery.find(g => g.id === id), null, "Payment"),
   editGTx: id => { const x = DATA.groceryTx.find(t => t.id === id); if (x) groceryTxForm(DATA.grocery.find(g => g.id === x.partyId), x); },
   deleteGTx: async id => {
     const x = DATA.groceryTx.find(t => t.id === id); if (!x) return;
-    if (!await confirmBox(`${x.type === "Payment" ? "Payment" : "Bill"} · ${money(x.amount)} · ${fmtD(x.date)}` + (x.type === "Payment" ? `${NL}${NL}Its expense entry will also be removed.` : ""), "Delete", "danger", "Delete this entry?")) return;
-    try { remove("groceryTx", id); toast("Entry deleted"); } catch (e) { toast(e.message, { bad: true }); }
+    if (!await confirmBox(`${x.type === "Payment" ? "Payment" : "Bill"} · ${money(x.amount)} · ${x.partyName} · ${fmtD(x.date)}` + (x.type === "Payment" ? `${NL}${NL}Its expense entry will also be removed.` : ""), "Delete", "danger", "Delete this entry?")) return;
+    remove("groceryTx", id); toast("Entry deleted");
   },
   printParty: id => printParty(id),
   grFilter: id => { V.grFilter = id; renderGrocery(); },
+  grView: id => { V.grView = id; renderGrocery(); },
+  hiAct: id => { V.hiAct = id; renderHistory(); },
   viewGroceryDue: () => { V.partyId = null; V.grFilter = "due"; showTab("grocery"); },
   backupNow: async (id, btn) => {
     btn.disabled = true;
@@ -1965,12 +2190,15 @@ document.addEventListener("click", e => {
   const b = e.target.closest("[data-act]");
   if (!b || !ACT[b.dataset.act]) return;
   e.preventDefault();
+  if (!allowed(b.dataset.act, b.dataset.id)) { toast("You don't have permission for this. Please ask the admin.", { bad: true }); return; }
   ACT[b.dataset.act](b.dataset.id, b);
 });
 $("stQ").oninput = e => { V.stQ = e.target.value; renderStudents(); };
 $("clQ").oninput = e => { V.clQ = e.target.value; renderClothing(); };
 $("sfQ").oninput = e => { V.sfQ = e.target.value; renderStaff(); };
 $("grQ").oninput = e => { V.grQ = e.target.value; renderGrocery(); };
+$("grCat").onchange = e => { V.grCat = e.target.value; renderGrocery(); };
+$("hiUserSel").onchange = e => { V.hiUser = e.target.value; renderHistory(); };
 $("trFilter").onchange = e => { V.trFilter = e.target.value; renderStudents(); };
 $("blQ").oninput = e => { V.blQ = e.target.value; renderBilling(); };
 $("hiQ").oninput = e => { V.hiQ = e.target.value; renderHistory(); };
