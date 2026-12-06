@@ -344,6 +344,7 @@
       <div class="nav-l" id="adminLabel">Admin</div>
       <button class="nav-i" data-tab="history"><i data-ic="history"></i><span>Activity</span></button>
       <button class="nav-i" data-tab="perms"><i data-ic="lock"></i><span>Permissions</span></button>
+      <button class="nav-i" data-tab="import"><i data-ic="upload"></i><span>Import data</span></button>
     </nav>
     <div class="side-foot">
       <a class="nav-i" id="sheetLink" target="_blank" rel="noopener"><i data-ic="sheet"></i><span>Open Google Sheet</span></a>
@@ -369,6 +370,9 @@
         </div>
         <div class="toolbar">
           <div class="tabs" id="stChips"></div>
+          <select id="rsFilter" style="width:auto;height:38px">
+            <option value="">Everyone</option><option>Living in</option><option>Living out</option><option>Semi hostel</option>
+          </select>
           <select id="trFilter" style="width:auto;height:38px">
             <option value="">All trainings</option><option>British Army</option><option>Singapore Army</option><option>Other</option>
           </select>
@@ -442,9 +446,7 @@
       <div class="page-h">
         <div><h1>Income &amp; Expenses</h1><p>Fee and clothing payments are added here automatically.</p></div>
         <div class="sp"></div>
-        <button class="btn outline" data-act="importOld"><i data-ic="upload"></i>Import old backup</button>
         <button class="btn outline" data-act="printBilling"><i data-ic="printer"></i>Print</button>
-        <input type="file" id="importFile" accept=".json,application/json" hidden>
       </div>
       <div class="stats" id="blStrip"></div>
       <div class="card bform section-gap" id="blFormCard">
@@ -500,6 +502,25 @@
       <p class="hint" style="margin-top:12px">Showing the latest 1000 actions. The full log is in the “Activity Log” tab of the Google Sheet; every deleted record is copied to “Deleted Records”.</p>
     </section>
 
+    <!-- IMPORT (admin) -->
+    <section id="tab-import" hidden>
+      <div class="page-h">
+        <div><h1>Import data</h1><p>Bring in students from Excel or CSV, and income &amp; expenses from the old billing app.</p></div>
+      </div>
+      <div class="card section-gap">
+        <div class="card-h"><h3>Students</h3><div class="sp"></div>
+          <button class="btn outline sm" data-act="pickStudents"><i data-ic="upload"></i>Choose Excel / CSV file</button>
+          <input type="file" id="stFile" accept=".xlsx,.xls,.csv,text/csv" hidden></div>
+        <div class="card-b" id="impStudents"><p class="muted" style="margin:0">Columns are found automatically: Name, Arrival date, Living in / Living out / Semi hostel, Contact no., Family contact no., Address (and Parent name, Date of birth, Citizenship no., Training if present). You check everything before anything is saved.</p></div>
+      </div>
+      <div class="card">
+        <div class="card-h"><h3>Income &amp; expenses from the old billing app</h3><div class="sp"></div>
+          <button class="btn outline sm" data-act="importOld"><i data-ic="upload"></i>Choose backup file (.json)</button>
+          <input type="file" id="importFile" accept=".json,application/json" hidden></div>
+        <div class="card-b"><p class="muted" style="margin:0">In the old billing app click Backup, then choose that file here. Entries already imported are skipped, so importing twice is safe.</p></div>
+      </div>
+    </section>
+
     <!-- PERMISSIONS (admin) -->
     <section id="tab-perms" hidden>
       <div class="page-h">
@@ -518,6 +539,7 @@
 <datalist id="stOptions"></datalist>
 <datalist id="itemOptions"></datalist>
 <datalist id="partyOptions"></datalist>
+<template id="libs" data-xlsx="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js" data-xlsx2="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></template>
 
 <script>
 /* ═══════════════════ ICONS (Lucide, MIT) ═══════════════════ */
@@ -568,7 +590,7 @@ paintIcons();
 /* ═══════════════════ BASICS ═══════════════════ */
 const ORG = "Elite Pre Gurkha Training & Sports Center";
 const CUR = "Rs.";
-const METHODS = ["Cash", "eSewa / Khalti", "Bank"];
+const METHODS = ["Cash", "PhonePe", "eSewa / Khalti", "Bank"];
 const MON = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
 
 const $ = id => document.getElementById(id);
@@ -637,7 +659,7 @@ let DATA = null, FEES = {};
 let busy = 0, lastOk = 0, lastErr = "";
 const V = { tab: store.get("egm_tab") || "students", studentId: null, stFilter: "active", stQ: "",
             clFilter: "all", clQ: "", blRange: "all", blQ: "", blEdit: null, hiUser: "", hiQ: "",
-            trFilter: "", staffId: null, sfFilter: "active", sfQ: "", partyId: null, grFilter: "all", grQ: "",
+            trFilter: "", rsFilter: "", impRows: null, staffId: null, sfFilter: "active", sfQ: "", partyId: null, grFilter: "all", grQ: "",
             grView: "parties", grCat: "", hiAct: "all" };
 let SAL = {}, GRO = {};
 
@@ -934,7 +956,7 @@ function showTab(t, keep){
   if (!tabAllowed(t)) t = ["students", "clothing", "grocery", "staff", "billing"].find(tabAllowed) || "students";
   V.tab = t; store.set("egm_tab", t);
   document.querySelectorAll(".nav-i[data-tab]").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
-  ["students","staff","grocery","clothing","billing","history","perms"].forEach(k => $("tab-" + k).hidden = k !== t);
+  ["students","staff","grocery","clothing","billing","history","perms","import"].forEach(k => $("tab-" + k).hidden = k !== t);
   if (t === "perms") renderPerms();
   if (t === "students") renderStudents();
   if (t === "staff") renderStaff();
@@ -946,7 +968,7 @@ function showTab(t, keep){
 }
 /* ───── what this user may do (the server checks the same rules) ───── */
 const can = (sec, w) => !!(DATA && (DATA.admin || (DATA.perms && DATA.perms[sec] && DATA.perms[sec][w || "view"])));
-const TAB_SEC = { students: "students", staff: "staff", grocery: "bills", clothing: "clothing", billing: "billing", history: "admin", perms: "admin" };
+const TAB_SEC = { students: "students", staff: "staff", grocery: "bills", clothing: "clothing", billing: "billing", history: "admin", perms: "admin", import: "admin" };
 const tabAllowed = t => TAB_SEC[t] === "admin" ? !!(DATA && DATA.admin) : can(TAB_SEC[t]);
 const paySec = id => { const p = DATA.payments.find(x => x.id === id); return p && p.kind === "Clothing" ? "clothing" : "students"; };
 const NEED = {
@@ -956,7 +978,7 @@ const NEED = {
   newStaff: "staff:edit", editStaff: "staff:edit", paySalary: "staff:edit", editSalary: "staff:edit", deleteSalary: "staff:del", deleteStaff: "staff:del",
   newParty: "bills:edit", newBill: "bills:edit", addBill: "bills:edit", payParty: "bills:edit", editParty: "bills:edit", editGTx: "bills:edit",
   deleteGTx: "bills:del", deleteParty: "bills:del",
-  blEdit: "billing:edit", blDelete: "billing:del", printBilling: "billing:view", importOld: "admin", backupNow: "admin"
+  blEdit: "billing:edit", blDelete: "billing:del", printBilling: "billing:view", importOld: "admin", backupNow: "admin", pickStudents: "admin", runImport: "admin"
 };
 function allowed(act, id){
   let n = NEED[act]; if (typeof n === "function") n = n(id);
@@ -1037,6 +1059,7 @@ function renderStudents(){
     if (V.stFilter === "due" && !(f.outstanding > 0)) return false;
     if (V.stFilter === "left" && s.status !== "Left") return false;
     if (V.trFilter && s.training !== V.trFilter) return false;
+    if (V.rsFilter && s.residence !== V.rsFilter) return false;
     return !q || [s.name, s.phone, s.id, s.address, s.guardian, s.guardianPhone, s.citizenship].join(" ").toLowerCase().includes(q);
   });
   const rank = { overdue: 0, today: 1, soon: 2, clear: 3, left: 4 };
@@ -1046,14 +1069,14 @@ function renderStudents(){
       : emptyBox("users", "No students yet", "Add your first admission to get started.", `<button class="btn" data-act="newStudent">${ic("plus")}New admission</button>`);
     return;
   }
-  $("stList").innerHTML = `<table class="t"><thead><tr><th>Student</th><th class="hide-s">Phone</th><th class="hide-s">Training</th><th class="hide-s">Admitted</th><th class="r hide-s">Monthly fee</th><th>Status</th><th class="r">Due</th><th style="width:40px"></th></tr></thead><tbody>
+  $("stList").innerHTML = `<table class="t"><thead><tr><th>Student</th><th class="hide-s">Phone</th><th class="hide-s">Stay / training</th><th class="hide-s">Admitted</th><th class="r hide-s">Monthly fee</th><th>Status</th><th class="r">Due</th><th style="width:40px"></th></tr></thead><tbody>
     ${list.map(s => { const f = FEES[s.id]; return `
     <tr class="click srow" data-act="openStudent" data-id="${esc(s.id)}">
       <td><div class="person"><div class="avatar">${esc(initials(s.name))}</div><div><div class="strong">${esc(s.name)}</div><div class="sub">${esc(s.id)}</div></div></div></td>
       <td class="hide-s nw">${esc(s.phone)}</td>
-      <td class="hide-s nw">${s.training ? `<span class="bd">${esc(s.training)}</span>` : '<span class="muted">—</span>'}</td>
+      <td class="hide-s nw">${s.residence ? `<span class="bd ${s.residence === "Living in" ? "blue" : ""}">${esc(s.residence)}</span> ` : ""}${s.training ? `<span class="bd">${esc(s.training)}</span>` : ""}${!s.residence && !s.training ? '<span class="muted">—</span>' : ""}</td>
       <td class="hide-s nw">${fmtD(s.admissionDate)}</td>
-      <td class="r hide-s num nw">${money(feeAt(s, today()))}</td>
+      <td class="r hide-s num nw">${money((Number(s.monthlyFee) || 0))}</td>
       <td>${feeBadge(f)}</td>
       <td class="r num nw ${f.outstanding > 0 ? "neg strong" : "muted"}">${f.outstanding > 0 ? money(f.outstanding) : "—"}</td>
       <td class="muted">${ic("chevron")}</td>
@@ -1066,7 +1089,7 @@ function renderStudentPage(){
   $("stListView").hidden = true; $("stPage").hidden = false;
   const pays = DATA.payments.filter(p => p.studentId === s.id).sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
   const clo = DATA.clothing.filter(c => c.studentId === s.id).sort((a, b) => b.date.localeCompare(a.date));
-  const curFee = feeAt(s, today());
+  const curFee = (Number(s.monthlyFee) || 0);
   const st = { paid: ["green","Paid"], partial: ["amber","Part paid"], today: ["red","Due today"], overdue: ["red","Unpaid"], upcoming: ["","Upcoming"] };
 
   $("stPage").innerHTML = `
@@ -1111,6 +1134,7 @@ function renderStudentPage(){
         <div class="card-b">
           <dl class="kv">
             <dt>Training</dt><dd>${esc(s.training) || "—"}</dd>
+            <dt>Stay</dt><dd>${esc(s.residence) || "—"}</dd>
             <dt>Phone</dt><dd>${esc(s.phone)}</dd>
             <dt>Date of birth</dt><dd>${s.dob ? `${fmtD(s.dob)} <span class="muted" style="font-weight:400">· ${ageFrom(s.dob)} years</span>` : (s.age ? `Age ${esc(s.age)}` : "—")}</dd>
             <dt>Citizenship no.</dt><dd>${esc(s.citizenship) || "—"}</dd>
@@ -1159,7 +1183,7 @@ function renderStaff(){
   $("sfChips").innerHTML = tabsHtml("sfFilter", [["active", `Active ${counts.active}`], ["due", `Salary due ${counts.due}`], ["left", `Left ${counts.left}`], ["all", `All ${counts.all}`]], V.sfFilter);
   const dueNow = sum(all, x => SAL[x.id].outstanding);
   $("sfStrip").innerHTML = `
-    <div class="card stat"><div class="l">${ic("users")}Monthly payroll</div><div class="v">${money(sum(all.filter(x => x.status !== "Left"), x => salaryAt(x, T)))}</div><div class="s">${counts.active} active staff</div></div>
+    <div class="card stat"><div class="l">${ic("users")}Monthly payroll</div><div class="v">${money(sum(all.filter(x => x.status !== "Left"), x => (Number(x.salary) || 0)))}</div><div class="s">${counts.active} active staff</div></div>
     <div class="card stat" style="${dueNow > 0 ? "border-color:var(--red-line);background:var(--red-soft)" : ""}"><div class="l ${dueNow > 0 ? "neg" : ""}">${ic(dueNow > 0 ? "alert" : "checkc")}Salary due now</div><div class="v ${dueNow > 0 ? "neg" : ""}">${money(dueNow)}</div><div class="s ${dueNow > 0 ? "neg" : ""}">${counts.due ? counts.due + " to pay" : "Nothing due"}</div></div>
     <div class="card stat"><div class="l">${ic("cash")}Paid this month</div><div class="v">${money(sum(DATA.salary.filter(p => p.date.slice(0, 7) === T.slice(0, 7)), p => p.amount))}</div><div class="s">${monthLbl(T)}</div></div>`;
   const q = V.sfQ.trim().toLowerCase();
@@ -1180,7 +1204,7 @@ function renderStaff(){
     <tr class="click" data-act="openStaff" data-id="${esc(x.id)}">
       <td><div class="person"><div class="avatar">${esc(initials(x.name))}</div><div><div class="strong">${esc(x.name)}</div><div class="sub">${esc(x.position || x.id)}</div></div></div></td>
       <td class="hide-s nw">${esc(x.phone) || "—"}</td>
-      <td class="r hide-s num nw">${money(salaryAt(x, T))}</td>
+      <td class="r hide-s num nw">${money((Number(x.salary) || 0))}</td>
       <td class="hide-s nw">Day ${esc(x.payDay || +x.joinDate.slice(8))}</td>
       <td>${feeBadge(f)}</td>
       <td class="r num nw ${f.outstanding > 0 ? "neg strong" : "muted"}">${f.outstanding > 0 ? money(f.outstanding) : "—"}</td>
@@ -1214,7 +1238,7 @@ function renderStaffPage(){
         <div class="s ${f.outstanding > 0 ? "neg" : ""}">${f.outstanding > 0 ? `${lateText(f)} · since ${fmtD(f.oldest.due)}` : "Nothing owed"}</div>
       </div>
       <div class="card stat"><div class="l">${ic("calendar")}Next pay day</div><div class="v">${f.next ? money(f.next.left) : "—"}</div><div class="s">${f.next ? `${fmtD(f.next.due)} · for ${f.next.label}` : "—"}</div></div>
-      <div class="card stat"><div class="l">${ic("wallet")}Monthly salary</div><div class="v">${money(salaryAt(x, today()))}</div><div class="s">Paid on day ${esc(x.payDay || +x.joinDate.slice(8))} of the next month</div></div>
+      <div class="card stat"><div class="l">${ic("wallet")}Monthly salary</div><div class="v">${money((Number(x.salary) || 0))}</div><div class="s">Paid on day ${esc(x.payDay || +x.joinDate.slice(8))} of the next month</div></div>
       <div class="card stat"><div class="l">${ic("checkc")}Total paid</div><div class="v">${money(f.paidTotal)}</div><div class="s">${f.paidTill ? "Paid up to " + f.paidTill : "No months paid yet"}${f.credit > 0 ? ` · advance ${money(f.credit)}` : ""}</div></div>
     </div>
     <div class="grid2">
@@ -1556,7 +1580,7 @@ const seg = (name, opts, value) => `<div class="seg">${opts.map(o => `<label><in
 function studentForm(s){
   const isNew = !s;
   s = s || { admissionDate: today(), status: "Active", gender: "" };
-  const curFee = isNew ? "" : feeAt(s, today());
+  const curFee = isNew ? "" : (Number(s.monthlyFee) || 0);
   openForm({
     title: isNew ? "New admission" : "Edit student",
     sub: isNew ? "Fields marked * are required." : `${esc(s.id)} · ${esc(s.name)}`,
@@ -1564,7 +1588,8 @@ function studentForm(s){
     body: `<div class="fgrid">
       ${fld('Full name <span class="req">*</span>', inp("name", s.name, 'maxlength="80"'), "full")}
       ${fld("Training", seg("training", ["British Army", "Singapore Army", "Other"], s.training || ""), "full")}
-      ${fld('Phone <span class="req">*</span>', inp("phone", s.phone, 'type="tel" maxlength="30"'))}
+      ${fld("Stay", seg("residence", ["Living in", "Living out", "Semi hostel"], s.residence || ""), "full")}
+      ${fld("Phone", inp("phone", s.phone, 'type="tel" maxlength="30"'))}
       ${fld("Citizenship no.", inp("citizenship", s.citizenship, 'maxlength="40"'))}
       ${fld("Date of birth", inp("dob", s.dob, 'type="date"') + '<div class="hint" id="ageHint"></div>')}
       ${fld("Gender", `<select name="gender">${["", "Male", "Female", "Other"].map(g => `<option ${g === s.gender ? "selected" : ""} value="${g}">${g || "Select…"}</option>`).join("")}</select>`)}
@@ -1593,12 +1618,12 @@ function studentForm(s){
     },
     async onSubmit(v){
       if (!v.name) throw new Error("Please enter the student's name.");
-      if (!v.phone) throw new Error("Please enter a phone number.");
       if (!v.admissionDate) throw new Error("Please choose the admission date.");
       if (v.monthlyFee === "" || !(Number(v.monthlyFee) >= 0)) throw new Error("Please enter the monthly fee (0 if none).");
       const rec = { ...v };
       delete rec.feeFrom;
       rec.training = v.training || "";
+      rec.residence = v.residence || "";
       rec.age = v.dob ? ageFrom(v.dob) : (s.age || "");
       if (isNew) rec.feeHistory = `${v.admissionDate}=${Number(v.monthlyFee)}`;
       else {
@@ -1782,7 +1807,7 @@ function clothingPayForm(sale, pay){
 function staffForm(x){
   const isNew = !x;
   x = x || { joinDate: today(), status: "Active" };
-  const cur = isNew ? "" : salaryAt(x, today());
+  const cur = isNew ? "" : (Number(x.salary) || 0);
   openForm({
     title: isNew ? "Add staff" : "Edit staff", sub: isNew ? "Fields marked * are required." : `${esc(x.id)} · ${esc(x.name)}`,
     submit: isNew ? "Save staff" : "Save changes",
@@ -1941,6 +1966,161 @@ function deleteWithRecords({ key, id, name, what, linked, after }){
       remove(key, { id, all: true }); after(); toast(`${name} and their records deleted`);
     }
   });
+}
+
+/* ═══════════════════ IMPORT STUDENTS ═══════════════════ */
+function loadXlsx(){
+  if (window.XLSX) return Promise.resolve();
+  const urls = [$("libs").dataset.xlsx, $("libs").dataset.xlsx2];
+  const tryOne = i => new Promise((res, rej) => {
+    if (i >= urls.length) return rej(new Error("Couldn't load the Excel reader. Check the internet, or save the sheet as CSV and choose that."));
+    const sc = document.createElement("script"); sc.src = urls[i];
+    sc.onload = () => res(); sc.onerror = () => { sc.remove(); tryOne(i + 1).then(res, rej); };
+    document.head.appendChild(sc);
+  });
+  return tryOne(0);
+}
+function parseCsv(text){
+  const rows = []; let row = [], cell = "", q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) { if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch; continue; }
+    if (ch === '"') q = true;
+    else if (ch === ",") { row.push(cell); cell = ""; }
+    else if (ch === NL || ch === String.fromCharCode(13)) { if (ch === String.fromCharCode(13) && text[i + 1] === NL) i++; row.push(cell); rows.push(row); row = []; cell = ""; }
+    else cell += ch;
+  }
+  if (cell !== "" || row.length) { row.push(cell); rows.push(row); }
+  return rows;
+}
+const isoLocal = d => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+function toIso(v){
+  if (v instanceof Date && !isNaN(v)) return isoLocal(new Date(v.getTime() + 12 * 3600e3));    /* noon, so a time zone never moves the day */
+  const t = String(v == null ? "" : v).trim();
+  let m = t.match(/^([0-9]{4})-([0-9]{1,2})-([0-9]{1,2})/);
+  if (m) return `${m[1]}-${pad2(m[2])}-${pad2(m[3])}`;
+  m = t.match(/^([0-9]{1,2})[/.-]([0-9]{1,2})[/.-]([0-9]{4})$/);
+  if (m) return `${m[3]}-${pad2(m[2])}-${pad2(m[1])}`;
+  if (/^[0-9]{5}$/.test(t)) return isoLocal(new Date(Date.UTC(1899, 11, 30) + Number(t) * 864e5 + 12 * 3600e3));   /* an Excel day number */
+  return "";
+}
+function residenceOf(v){
+  const t = String(v || "").toLowerCase();
+  if (t.indexOf("semi") >= 0) return "Semi hostel";
+  if (t.indexOf("out") >= 0) return "Living out";
+  if (t.indexOf("in") >= 0) return "Living in";
+  return "";
+}
+/* find the header row and which column holds what */
+function readSheet(grid, fileName){
+  const clean = v => String(v == null ? "" : v).trim().replace(/ +/g, " ");
+  let h = grid.findIndex((r, i) => i < 10 && r.some(c => /name/i.test(clean(c))));
+  if (h < 0) throw new Error("Couldn't find a header row with a Name column.");
+  const head = grid[h].map(c => clean(c).toLowerCase());
+  const col = test => head.findIndex(test);
+  const cols = (test) => head.map((x, i) => test(x) ? i : -1).filter(i => i >= 0);
+  const C = {
+    name: col(x => /name/.test(x) && !/parent|father|mother|guardian|family/.test(x)),
+    date: col(x => /arriv|admi|join/.test(x)) >= 0 ? col(x => /arriv|admi|join/.test(x)) : col(x => /date/.test(x) && !/birth|dob/.test(x)),
+    stay: cols(x => /locat|resid|living|stay|hostel/.test(x)),
+    phone: col(x => /(cont|phone|mobile)/.test(x) && !/family|parent|guardian|father|mother/.test(x)),
+    pphone: col(x => /(cont|phone|mobile)/.test(x) && /family|parent|guardian|father|mother/.test(x)),
+    pname: col(x => /name/.test(x) && /parent|father|mother|guardian/.test(x)),
+    address: col(x => /address|district/.test(x)),
+    dob: col(x => /birth|dob/.test(x)),
+    cit: col(x => /citizen/.test(x)),
+    training: col(x => /training|army/.test(x)),
+    fee: col(x => /fee/.test(x))
+  };
+  const get = (r, i) => i >= 0 ? r[i] : "";
+  const phone = v => { const t = clean(v); return /^[0-9]+([.]0+)?$/.test(t) ? t.split(".")[0] : t; };
+  const T = today(), yr = +T.slice(0, 4);
+  const existing = DATA.students.map(x => ({ n: clean(x.name).toLowerCase(), p: clean(x.phone) }));
+  const seen = [];
+  const rows = grid.slice(h + 1).filter(r => clean(get(r, C.name))).map((r, i) => {
+    const o = {
+      include: true, name: clean(get(r, C.name)), admissionDate: toIso(get(r, C.date)),
+      residence: residenceOf(C.stay.map(j => r[j]).filter(v => clean(v)).join(" ")),
+      phone: phone(get(r, C.phone)), guardianPhone: phone(get(r, C.pphone)), guardian: clean(get(r, C.pname)),
+      address: clean(get(r, C.address)), dob: toIso(get(r, C.dob)), citizenship: clean(get(r, C.cit)), training: clean(get(r, C.training)),
+      monthlyFee: C.fee >= 0 ? clean(get(r, C.fee)) : "", notes: []
+    };
+    const key = o.name.toLowerCase();
+    if (!o.admissionDate) o.notes.push(["amber", "No arrival date"]);
+    else if (+o.admissionDate.slice(0, 4) !== yr || o.admissionDate > T || daysBetween(o.admissionDate, T) > 180) o.notes.push(["amber", "Check date"]);
+    const ex = existing.find(x => x.n === key && (!x.p || !o.phone || x.p === o.phone));
+    const rep = seen.find(x => x.name.toLowerCase() === key && (!x.phone || !o.phone || x.phone === o.phone));
+    if (ex) { o.include = false; o.notes.push(["red", "Already in the app"]); }
+    else if (rep) { o.include = false; o.notes.push(["red", "Repeated in file"]); }
+    seen.push(o);
+    return o;
+  });
+  V.imp = { fileName, rows };
+  renderImport();
+}
+function renderImport(){
+  const box = $("impStudents"), imp = V.imp;
+  if (!imp) return;
+  const n = imp.rows.filter(r => r.include).length;
+  const stays = ["Living in", "Living out", "Semi hostel"];
+  const fees = V.impFees || {}, feeStart = V.impStart || today(), noDate = V.impNoDate || today();
+  box.innerHTML = `
+    <div class="note">${ic("info")}<div><b>${esc(imp.fileName)}</b>: ${imp.rows.length} students found, <b>${n}</b> ticked to import. Untick anyone you don't want. Dates and stay can be changed below.</div></div>
+    <div class="fgrid" style="grid-template-columns:repeat(3,1fr);margin-bottom:16px">
+      ${stays.map(z => fld(`Monthly fee · ${z} (Rs.)`, `<input data-fee="${z}" type="number" min="0" step="0.01" placeholder="0 = no monthly fee" value="${esc(fees[z] || "")}">`)).join("")}
+      ${fld("Fees already paid up to", `<input id="impStart" type="date" value="${esc(feeStart)}">` + '<div class="hint">Fee months starting on or before this date count as paid (paid in the old app). Fees are charged after it.</div>')}
+      ${fld("Arrival date if missing", `<input id="impNoDate" type="date" value="${esc(noDate)}">`)}
+      <div style="display:flex;align-items:flex-end"><button class="btn lg full" data-act="runImport" ${n ? "" : "disabled"}>${ic("upload")}Import ${n} student${n === 1 ? "" : "s"}</button></div>
+    </div>
+    <div class="tcard"><div class="tscroll" style="max-height:520px"><table class="t">
+      <thead><tr><th style="width:36px"><input type="checkbox" id="impAll" ${n === imp.rows.length ? "checked" : ""}></th><th>Name</th><th>Arrival date</th><th>Stay</th><th>Phone</th><th class="hide-s">Family phone</th><th class="hide-s">Address</th><th></th></tr></thead>
+      <tbody>${imp.rows.map((r, i) => `<tr style="${r.include ? "" : "opacity:.5"}">
+        <td><input type="checkbox" data-inc="${i}" ${r.include ? "checked" : ""}></td>
+        <td class="strong">${esc(r.name)}</td>
+        <td><input type="date" data-date="${i}" value="${esc(r.admissionDate)}" style="height:32px;width:150px"></td>
+        <td><select data-stay="${i}" style="height:32px;width:130px"><option value="">—</option>${stays.map(z => `<option ${r.residence === z ? "selected" : ""}>${z}</option>`).join("")}</select></td>
+        <td class="nw">${esc(r.phone) || '<span class="muted">—</span>'}</td>
+        <td class="nw hide-s">${esc(r.guardianPhone) || '<span class="muted">—</span>'}</td>
+        <td class="hide-s">${esc(r.address) || '<span class="muted">—</span>'}</td>
+        <td>${r.notes.map(x => `<span class="bd ${x[0]}">${esc(x[1])}</span>`).join(" ")}</td>
+      </tr>`).join("")}</tbody></table></div></div>`;
+  box.querySelectorAll("[data-fee]").forEach(el => el.oninput = () => { V.impFees = { ...(V.impFees || {}), [el.dataset.fee]: el.value }; });
+  $("impStart").onchange = e => V.impStart = e.target.value;
+  $("impNoDate").onchange = e => V.impNoDate = e.target.value;
+  box.querySelectorAll("[data-inc]").forEach(el => el.onchange = () => { imp.rows[+el.dataset.inc].include = el.checked; renderImport(); });
+  box.querySelectorAll("[data-date]").forEach(el => el.onchange = () => { imp.rows[+el.dataset.date].admissionDate = el.value; });
+  box.querySelectorAll("[data-stay]").forEach(el => el.onchange = () => { imp.rows[+el.dataset.stay].residence = el.value; });
+  $("impAll").onchange = e => { imp.rows.forEach(r => r.include = e.target.checked); renderImport(); };
+}
+$("stFile").onchange = async ev => {
+  const file = ev.target.files[0]; ev.target.value = "";
+  if (!file) return;
+  $("impStudents").innerHTML = `<p class="muted" style="margin:0;display:flex;gap:8px;align-items:center">${ic("loader", "spin")}Reading ${esc(file.name)}…</p>`;
+  try {
+    let grid;
+    if (/[.]csv$/i.test(file.name)) grid = parseCsv((await file.text()).replace(/^[^A-Za-z0-9"]+/, ""));
+    else {
+      await loadXlsx();
+      const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true });
+      grid = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" });
+    }
+    readSheet(grid, file.name);
+  } catch (e) { $("impStudents").innerHTML = `<div class="note red">${ic("alert")}<div>${esc(e.message)}</div></div>`; }
+};
+async function runImport(btn){
+  const imp = V.imp; if (!imp) return;
+  const rows = imp.rows.filter(r => r.include).map(r => ({ name: r.name, admissionDate: r.admissionDate, residence: r.residence, phone: r.phone,
+    guardianPhone: r.guardianPhone, guardian: r.guardian, address: r.address, dob: r.dob, citizenship: r.citizenship, training: r.training, monthlyFee: r.monthlyFee }));
+  const fees = {}; Object.keys(V.impFees || {}).forEach(k => fees[k] = Number(V.impFees[k]) || 0);
+  const opt = { fees, feeStart: V.impStart || today(), missingDate: V.impNoDate || today(), fileName: imp.fileName };
+  if (!await confirmBox(`${rows.length} students will be added to Admissions.`, "Import", "", "Import students?")) return;
+  btn.disabled = true; btn.innerHTML = ic("loader", "spin") + "Importing…";
+  try {
+    const r = await call("importStudents", TOKEN, rows, opt);
+    V.imp = null;
+    $("impStudents").innerHTML = `<div class="note">${ic("checkc")}<div><b>${r.added} students imported.</b>${r.skipped.length ? `<br>Skipped ${r.skipped.length}: ${esc(r.skipped.join(", "))}` : ""}</div></div>`;
+    toast(`${r.added} students imported`);
+  } catch (e) { toast(e.message, { bad: true }); btn.disabled = false; btn.textContent = "Try again"; }
 }
 
 /* ═══════════════════ INCOME & EXPENSES FORM ═══════════════════ */
@@ -2117,6 +2297,8 @@ const ACT = {
   },
   printBilling: () => printBilling(),
   importOld: () => $("importFile").click(),
+  pickStudents: () => $("stFile").click(),
+  runImport: (id, btn) => runImport(btn),
   hiUser: id => { V.hiUser = id; renderHistory(); },
   trFilter: () => {},
   /* staff */
@@ -2200,6 +2382,7 @@ $("grQ").oninput = e => { V.grQ = e.target.value; renderGrocery(); };
 $("grCat").onchange = e => { V.grCat = e.target.value; renderGrocery(); };
 $("hiUserSel").onchange = e => { V.hiUser = e.target.value; renderHistory(); };
 $("trFilter").onchange = e => { V.trFilter = e.target.value; renderStudents(); };
+$("rsFilter").onchange = e => { V.rsFilter = e.target.value; renderStudents(); };
 $("blQ").oninput = e => { V.blQ = e.target.value; renderBilling(); };
 $("hiQ").oninput = e => { V.hiQ = e.target.value; renderHistory(); };
 
