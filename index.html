@@ -248,6 +248,13 @@
   input[type=checkbox].sw:checked::after{transform:translateX(16px)}
   [data-theme="dark"] input[type=checkbox].sw:checked::after{background:var(--primary-fg)}
   .t td.wrap{white-space:normal;line-height:1.45}
+  .selbar{display:flex;align-items:center;gap:10px;padding:10px 16px;background:var(--accent);border-bottom:1px solid var(--border)}
+  .t tr.picked td{background:var(--accent)}
+  .sec-h{margin:4px 0 10px;font-size:15px;font-weight:600}
+  .admrow{display:grid;grid-template-columns:repeat(4,1fr) auto;gap:16px;padding:16px 18px;align-items:start}
+  .admrow .l{font-size:13px;color:var(--muted);font-weight:500}
+  .admrow .v{font-size:20px;font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums}
+  @media (max-width:900px){ .admrow{grid-template-columns:1fr 1fr} }
   .newparty{font-size:12.5px;color:var(--amber);margin-top:6px}
 
   /* thin loading bar at the very top while changes are being saved */
@@ -337,6 +344,7 @@
     <nav class="nav">
       <div class="nav-l">Menu</div>
       <button class="nav-i" data-tab="students"><i data-ic="cap"></i><span>Admissions</span><span class="nav-count" id="dueBadge" hidden></span></button>
+      <button class="nav-i" data-tab="admfees"><i data-ic="receipt"></i><span>Admission Fees</span><span class="nav-count" id="admBadge" hidden></span></button>
       <button class="nav-i" data-tab="staff"><i data-ic="briefcase"></i><span>Staff &amp; Salary</span><span class="nav-count" id="salaryBadge" hidden></span></button>
       <button class="nav-i" data-tab="grocery"><i data-ic="file"></i><span>Bills</span><span class="nav-count" id="groceryBadge" hidden></span></button>
       <button class="nav-i" data-tab="clothing"><i data-ic="shirt"></i><span>Clothing</span></button>
@@ -382,6 +390,20 @@
         <div class="tcard" id="stList"></div>
       </div>
       <div id="stPage" hidden></div>
+    </section>
+
+    <!-- ADMISSION FEES -->
+    <section id="tab-admfees" hidden>
+      <div class="page-h">
+        <div><h1>Admission Fees</h1><p>The one-time fee taken when a student joins. Monthly fees are on each student's page in Admissions.</p></div>
+      </div>
+      <div class="stats" id="afStrip"></div>
+      <div class="toolbar">
+        <div class="tabs" id="afChips"></div>
+        <div class="sp"></div>
+        <div class="searchbox"><i data-ic="search"></i><input id="afQ" placeholder="Search students…"></div>
+      </div>
+      <div class="tcard" id="afList"></div>
     </section>
 
     <!-- STAFF & SALARY -->
@@ -622,7 +644,7 @@ const API_URL = "";
 
 const IN_GOOGLE = typeof google !== "undefined" && !!(google.script && google.script.run);
 const apiUrl = () => API_URL || store.get("egm_api") || "";
-const WRITES = ["saveRecord", "deleteRecord", "importBilling", "backupNow"];
+const WRITES = ["saveRecord", "deleteRecord", "deleteMany", "importBilling", "backupNow", "importStudents"];
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const reqId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
 
@@ -659,9 +681,9 @@ let DATA = null, FEES = {};
 let busy = 0, lastOk = 0, lastErr = "";
 const V = { tab: store.get("egm_tab") || "students", studentId: null, stFilter: "active", stQ: "",
             clFilter: "all", clQ: "", blRange: "all", blQ: "", blEdit: null, hiUser: "", hiQ: "",
-            trFilter: "", rsFilter: "", impRows: null, staffId: null, sfFilter: "active", sfQ: "", partyId: null, grFilter: "all", grQ: "",
+            trFilter: "", rsFilter: "", impRows: null, stSel: [], staffId: null, sfFilter: "active", sfQ: "", partyId: null, grFilter: "all", grQ: "",
             grView: "parties", grCat: "", hiAct: "all" };
-let SAL = {}, GRO = {};
+let SAL = {}, GRO = {}, ADM = {};
 
 /* ═══════════════════ SERVER CALLS ═══════════════════ */
 async function call(fn, ...args){
@@ -701,6 +723,7 @@ function setData(d){
 }
 function recompute(){
   FEES = {}; DATA.students.forEach(s => FEES[s.id] = computeFees(s));
+  ADM = {}; DATA.students.forEach(st => ADM[st.id] = computeAdmission(st));
   SAL = {}; DATA.staff.forEach(sf => SAL[sf.id] = computeSalary(sf));
   GRO = {}; DATA.grocery.forEach(g => GRO[g.id] = partyStats(g));
 }
@@ -768,7 +791,7 @@ window.addEventListener("online", () => pump());
 /* once Google has given a receipt / slip number, offer to print it */
 function confirmed(it, r){
   if (it.fn !== "saveRecord" || (it.payload && it.payload.id)) return;
-  if (it.key === "payments") toast(`Saved · receipt ${r.id}`, { action: "Print receipt", onAction: () => printReceipt(r.id) });
+  if (it.key === "payments") toast(`${it.payload.kind === "Admission Fee" ? "Admission fee saved" : "Saved"} · receipt ${r.id}`, { action: "Print receipt", onAction: () => printReceipt(r.id) });
   if (it.key === "salary") toast(`Saved · slip ${r.id}`, { action: "Print slip", onAction: () => printSlip(r.id) });
   if (it.key === "clothing" && Number(it.payload.payNow) > 0) {
     const p = DATA.payments.filter(x => x.refId === r.id).pop();
@@ -787,19 +810,10 @@ new MutationObserver(() => { if (Q.length) hideTmp(); applyPerms(); }).observe($
 function previewApply(D, it){
   const me = D.user || "", now = new Date().toISOString().slice(0, 16).replace("T", " ");
   if (!D[it.key]) return;
+  if (it.fn === "deleteMany") { (it.payload.ids || []).forEach(x => previewDelete(D, it.key, realId(x), it.payload.all)); refreshSales(D); return; }
   if (it.fn === "deleteRecord") {
-    const obj = it.payload && typeof it.payload === "object", id = realId(obj ? it.payload.id : it.payload), all = obj && it.payload.all;
-    const unlink = ids => { D.billing = D.billing.filter(b => ids.indexOf(b.link) < 0); };
-    D[it.key] = D[it.key].filter(x => x.id !== id);
-    unlink([id]);
-    if (it.key === "clothing") D.payments = D.payments.filter(p => p.refId !== id);
-    if (all && it.key === "students") {
-      const cids = D.clothing.filter(c => c.studentId === id).map(c => c.id);
-      const gone = D.payments.filter(p => p.studentId === id || cids.indexOf(p.refId) >= 0).map(p => p.id);
-      D.payments = D.payments.filter(p => gone.indexOf(p.id) < 0); D.clothing = D.clothing.filter(c => c.studentId !== id); unlink(gone);
-    }
-    if (all && it.key === "staff") { const gone = D.salary.filter(p => p.staffId === id).map(p => p.id); D.salary = D.salary.filter(p => p.staffId !== id); unlink(gone); }
-    if (all && it.key === "grocery") { const gone = D.groceryTx.filter(t => t.partyId === id).map(t => t.id); D.groceryTx = D.groceryTx.filter(t => t.partyId !== id); unlink(gone); }
+    const obj = it.payload && typeof it.payload === "object";
+    previewDelete(D, it.key, realId(obj ? it.payload.id : it.payload), obj && it.payload.all);
     refreshSales(D);
     return;
   }
@@ -822,6 +836,19 @@ function previewApply(D, it){
                       amount: Number(rec.payNow), method: rec.payMethod || "Cash", remarks: "", months: "", createdBy: me, createdAt: now });
   refreshSales(D);
 }
+function previewDelete(D, key, id, all){
+  const unlink = ids => { D.billing = D.billing.filter(b => ids.indexOf(b.link) < 0); };
+  D[key] = D[key].filter(x => x.id !== id);
+  unlink([id]);
+  if (key === "clothing") D.payments = D.payments.filter(p => p.refId !== id);
+  if (all && key === "students") {
+    const cids = D.clothing.filter(c => c.studentId === id).map(c => c.id);
+    const gone = D.payments.filter(p => p.studentId === id || cids.indexOf(p.refId) >= 0).map(p => p.id);
+    D.payments = D.payments.filter(p => gone.indexOf(p.id) < 0); D.clothing = D.clothing.filter(c => c.studentId !== id); unlink(gone);
+  }
+  if (all && key === "staff") { const gone = D.salary.filter(p => p.staffId === id).map(p => p.id); D.salary = D.salary.filter(p => p.staffId !== id); unlink(gone); }
+  if (all && key === "grocery") { const gone = D.groceryTx.filter(t => t.partyId === id).map(t => t.id); D.groceryTx = D.groceryTx.filter(t => t.partyId !== id); unlink(gone); }
+}
 function derive(D, k, o){
   const n = v => Number(v) || 0;
   if ("amount" in o) o.amount = n(o.amount);
@@ -831,7 +858,7 @@ function derive(D, k, o){
   if (k === "payments") {
     o.months = o.months || "";
     if (o.refId) { o.kind = "Clothing"; const c = D.clothing.find(x => x.id === o.refId); if (c) { o.studentId = c.studentId; o.studentName = c.studentName; } }
-    else { o.kind = "Monthly Fee"; const st = D.students.find(x => x.id === o.studentId); o.studentName = st ? st.name : ""; }
+    else { o.kind = o.kind === "Admission Fee" ? "Admission Fee" : "Monthly Fee"; if (o.kind === "Admission Fee") o.months = ""; const st = D.students.find(x => x.id === o.studentId); o.studentName = st ? st.name : ""; }
   }
   if (k === "salary") { o.months = o.months || ""; const sf = D.staff.find(x => x.id === o.staffId); o.staffName = sf ? sf.name : ""; }
   if (k === "groceryTx") { o.type = o.type === "Payment" ? "Payment" : "Purchase"; o.category = o.type === "Purchase" ? (o.category || "Other") : ""; const g = D.grocery.find(x => x.id === o.partyId); o.partyName = g ? g.company : ""; }
@@ -899,15 +926,38 @@ function buildSchedule({ start, day, amountAt, stop, offset, extras, pays, left 
   const status = outstanding > 0 ? (lateDays > 0 ? "overdue" : "today") : left ? "left" : (next && daysBetween(T, next.due) <= 3) ? "soon" : "clear";
   return { items, outstanding, lateDays, oldest, next, status, paidTotal: r2(sum(pays, p => p.amount)), credit: pool, paidTill };
 }
+/* older payments could include the admission fee among their months ("ADM"): that part counts as admission fee */
+function legacyAdm(st, excludeId){
+  let left = Number(st.admissionFee) || 0;
+  const cut = {};
+  DATA.payments.filter(p => p.studentId === st.id && p.kind === "Monthly Fee" && p.id !== excludeId && String(p.months || "").split(",").indexOf("ADM") >= 0)
+    .sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id))
+    .forEach(p => { const t = Math.min(left, p.amount); if (t > 0) { cut[p.id] = t; left = r2(left - t); } });
+  return cut;
+}
 function computeFees(st, excludeId){
   if (!st.admissionDate) return { items: [], outstanding: 0, status: "clear", paidTotal: 0, credit: 0, lateDays: 0 };
+  const cut = legacyAdm(st, null);
   return buildSchedule({
     start: st.admissionDate, day: Number(st.dueDay) || Number(st.admissionDate.slice(8, 10)), amountAt: d => feeAt(st, d),
     stop: st.status === "Left" ? (st.leftDate || today()) : null, offset: 0, left: st.status === "Left",
-    extras: Number(st.admissionFee) > 0 ? [{ key: "ADM", label: "Admission fee", due: st.admissionDate, amount: Number(st.admissionFee) }] : [],
     pays: DATA.payments.filter(p => p.studentId === st.id && p.kind === "Monthly Fee" && p.id !== excludeId)
+      .map(p => cut[p.id] ? { ...p, amount: r2(p.amount - cut[p.id]), months: String(p.months).split(",").filter(k => k !== "ADM").join(",") } : p)
+      .filter(p => p.amount > 0)
   });
 }
+function computeAdmission(st, excludeId){
+  const fee = Number(st.admissionFee) || 0;
+  const pays = DATA.payments.filter(p => p.studentId === st.id && p.kind === "Admission Fee" && p.id !== excludeId);
+  const cut = legacyAdm(st, excludeId);
+  const paid = r2(sum(pays, p => p.amount) + sum(Object.keys(cut), k => cut[k]));
+  const balance = r2(Math.max(0, fee - paid));
+  const lastPaid = pays.map(p => p.date).concat(DATA.payments.filter(p => cut[p.id]).map(p => p.date)).sort().pop() || "";
+  const status = !(fee > 0) ? "none" : balance <= 0 ? "paid" : paid > 0 ? "partial" : "unpaid";
+  return { fee, paid, balance, lastPaid, status, pays };
+}
+const admBadge = a => a.status === "paid" ? `<span class="bd green"><span class="dot"></span>Paid</span>` : a.status === "partial" ? `<span class="bd amber"><span class="dot"></span>Part paid</span>`
+  : a.status === "unpaid" ? `<span class="bd red"><span class="dot"></span>Unpaid</span>` : `<span class="bd">No fee set</span>`;
 function computeSalary(sf, excludeId){
   if (!sf.joinDate) return { items: [], outstanding: 0, status: "clear", paidTotal: 0, credit: 0, lateDays: 0 };
   return buildSchedule({
@@ -956,7 +1006,8 @@ function showTab(t, keep){
   if (!tabAllowed(t)) t = ["students", "clothing", "grocery", "staff", "billing"].find(tabAllowed) || "students";
   V.tab = t; store.set("egm_tab", t);
   document.querySelectorAll(".nav-i[data-tab]").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
-  ["students","staff","grocery","clothing","billing","history","perms","import"].forEach(k => $("tab-" + k).hidden = k !== t);
+  ["students","admfees","staff","grocery","clothing","billing","history","perms","import"].forEach(k => $("tab-" + k).hidden = k !== t);
+  if (t === "admfees") renderAdmFees();
   if (t === "perms") renderPerms();
   if (t === "students") renderStudents();
   if (t === "staff") renderStaff();
@@ -968,11 +1019,11 @@ function showTab(t, keep){
 }
 /* ───── what this user may do (the server checks the same rules) ───── */
 const can = (sec, w) => !!(DATA && (DATA.admin || (DATA.perms && DATA.perms[sec] && DATA.perms[sec][w || "view"])));
-const TAB_SEC = { students: "students", staff: "staff", grocery: "bills", clothing: "clothing", billing: "billing", history: "admin", perms: "admin", import: "admin" };
+const TAB_SEC = { admfees: "students", students: "students", staff: "staff", grocery: "bills", clothing: "clothing", billing: "billing", history: "admin", perms: "admin", import: "admin" };
 const tabAllowed = t => TAB_SEC[t] === "admin" ? !!(DATA && DATA.admin) : can(TAB_SEC[t]);
 const paySec = id => { const p = DATA.payments.find(x => x.id === id); return p && p.kind === "Clothing" ? "clothing" : "students"; };
 const NEED = {
-  newStudent: "students:edit", editStudent: "students:edit", payFee: "students:edit", deleteStudent: "students:del", printDues: "students:view",
+  newStudent: "students:edit", editStudent: "students:edit", bulkDeleteStudents: "students:del", payAdm: "students:edit", setAdmFee: "students:edit", payFee: "students:edit", deleteStudent: "students:del", printDues: "students:view",
   editPayment: id => paySec(id) + ":edit", deletePayment: id => paySec(id) + ":del",
   sellClothing: "clothing:edit", editClothing: "clothing:edit", payClothing: "clothing:edit", deleteClothing: "clothing:del",
   newStaff: "staff:edit", editStaff: "staff:edit", paySalary: "staff:edit", editSalary: "staff:edit", deleteSalary: "staff:del", deleteStaff: "staff:del",
@@ -1009,10 +1060,13 @@ function dueParties(){
 }
 function renderDueBar(){
   const fees = dueStudents(), sal = dueStaff(), gro = dueParties();
+  const adm = DATA.students.filter(st => st.status !== "Left" && ADM[st.id] && ADM[st.id].balance > 0);
   const badge = (id, n) => { $(id).hidden = !n; $(id).textContent = n; };
-  badge("dueBadge", fees.length); badge("salaryBadge", sal.length); badge("groceryBadge", gro.length);
-  if (!fees.length && !sal.length && !gro.length) { $("dueBar").innerHTML = ""; return; }
+  badge("dueBadge", fees.length); badge("salaryBadge", sal.length); badge("groceryBadge", gro.length); badge("admBadge", adm.length);
+  if (!fees.length && !sal.length && !gro.length && !adm.length) { $("dueBar").innerHTML = ""; return; }
   const rows = []
+    .concat(adm.map(st => ({ late: daysBetween(st.admissionDate, today()), html: dueRow(st.name, `Admission fee · ${st.id}${st.phone ? " · " + st.phone : ""}`, ADM[st.id].paid > 0 ? "Part paid" : "Admission fee unpaid", "red", ADM[st.id].balance,
+      `<button class="btn outline sm hide-s" data-act="openStudent" data-id="${esc(st.id)}">View</button><button class="btn sm danger" data-act="payAdm" data-id="${esc(st.id)}">Receive</button>`) })))
     .concat(fees.map(s => { const f = FEES[s.id]; return { late: f.lateDays, html: dueRow(s.name, `Monthly fee · ${s.id} · ${s.phone}`, lateText(f), "red", f.outstanding,
       `<button class="btn outline sm hide-s" data-act="openStudent" data-id="${esc(s.id)}">View</button><button class="btn sm danger" data-act="payFee" data-id="${esc(s.id)}">Receive payment</button>`) }; }))
     .concat(sal.map(sf => { const f = SAL[sf.id]; return { late: f.lateDays, html: dueRow(sf.name, `Salary · ${sf.position || sf.id}`, lateText(f), "red", f.outstanding,
@@ -1020,7 +1074,8 @@ function renderDueBar(){
     .sort((a, b) => b.late - a.late)
     .concat(gro.map(g => ({ late: -1, html: dueRow(g.company, `Bills · ${g.phone || g.id}`, "Balance to pay", "amber", GRO[g.id].balance,
       `<button class="btn outline sm hide-s" data-act="openParty" data-id="${esc(g.id)}">View</button><button class="btn sm outline" data-act="payParty" data-id="${esc(g.id)}">Pay</button>`) })));
-  const parts = [fees.length ? `${fees.length} student fee${fees.length > 1 ? "s" : ""} · ${money(sum(fees, s => FEES[s.id].outstanding))} to collect` : "",
+  const parts = [adm.length ? `${adm.length} admission fee${adm.length > 1 ? "s" : ""} · ${money(sum(adm, st => ADM[st.id].balance))}` : "",
+                 fees.length ? `${fees.length} monthly fee${fees.length > 1 ? "s" : ""} · ${money(sum(fees, s => FEES[s.id].outstanding))} to collect` : "",
                  sal.length ? `${sal.length} salar${sal.length > 1 ? "ies" : "y"} · ${money(sum(sal, x => SAL[x.id].outstanding))} to pay` : "",
                  gro.length ? `${gro.length} bill balance${gro.length > 1 ? "s" : ""} · ${money(sum(gro, g => GRO[g.id].balance))}` : ""].filter(Boolean);
   const jump = (n, act, label) => n ? `<button class="btn outline sm" data-act="${act}">${label} ${n}</button>` : "";
@@ -1028,7 +1083,7 @@ function renderDueBar(){
     <div class="alert-h">${ic("alert")}
       <div><div class="alert-t">Payments due</div><div class="alert-d">${parts.join(" &nbsp;·&nbsp; ")}</div></div>
       <div class="sp"></div>
-      ${jump(fees.length, "viewDue", "Fees")}${jump(sal.length, "viewSalaryDue", "Salary")}${jump(gro.length, "viewGroceryDue", "Bills")}
+      ${jump(adm.length, "viewAdmDue", "Admission")}${jump(fees.length, "viewDue", "Monthly")}${jump(sal.length, "viewSalaryDue", "Salary")}${jump(gro.length, "viewGroceryDue", "Bills")}
       ${fees.length ? `<button class="btn outline sm hide-s" data-act="printDues" title="Print fee due list">${ic("printer")}</button>` : ""}
     </div>
     <div class="alert-list">${rows.slice(0, 5).map(r => r.html).join("")}</div>
@@ -1069,9 +1124,17 @@ function renderStudents(){
       : emptyBox("users", "No students yet", "Add your first admission to get started.", `<button class="btn" data-act="newStudent">${ic("plus")}New admission</button>`);
     return;
   }
-  $("stList").innerHTML = `<table class="t"><thead><tr><th>Student</th><th class="hide-s">Phone</th><th class="hide-s">Stay / training</th><th class="hide-s">Admitted</th><th class="r hide-s">Monthly fee</th><th>Status</th><th class="r">Due</th><th style="width:40px"></th></tr></thead><tbody>
+  const pick = can("students", "del");
+  V.stSel = V.stSel.filter(id => all.some(x => x.id === id));
+  const allPicked = list.length > 0 && list.every(x => V.stSel.indexOf(x.id) >= 0);
+  $("stList").innerHTML = (V.stSel.length ? `<div class="selbar">${ic("checkc")}<b>${V.stSel.length} selected</b>
+      <span class="muted">${V.stSel.length === all.length ? "(all students)" : ""}</span><div class="sp"></div>
+      <button class="btn ghost sm" data-act="stClearSel">Clear selection</button>
+      <button class="btn danger sm" data-act="bulkDeleteStudents">${ic("trash")}Delete selected</button></div>` : "") +
+    `<table class="t"><thead><tr>${pick ? `<th style="width:40px" data-nopen><input type="checkbox" id="stPickAll" title="Select all shown" ${allPicked ? "checked" : ""}></th>` : ""}<th>Student</th><th class="hide-s">Phone</th><th class="hide-s">Stay / training</th><th class="hide-s">Admitted</th><th class="r hide-s">Monthly fee</th><th>Status</th><th class="r">Due</th><th style="width:40px"></th></tr></thead><tbody>
     ${list.map(s => { const f = FEES[s.id]; return `
-    <tr class="click srow" data-act="openStudent" data-id="${esc(s.id)}">
+    <tr class="click srow ${V.stSel.indexOf(s.id) >= 0 ? "picked" : ""}" data-act="openStudent" data-id="${esc(s.id)}">
+      ${pick ? `<td data-nopen><input type="checkbox" data-pick="${esc(s.id)}" ${V.stSel.indexOf(s.id) >= 0 ? "checked" : ""}></td>` : ""}
       <td><div class="person"><div class="avatar">${esc(initials(s.name))}</div><div><div class="strong">${esc(s.name)}</div><div class="sub">${esc(s.id)}</div></div></div></td>
       <td class="hide-s nw">${esc(s.phone)}</td>
       <td class="hide-s nw">${s.residence ? `<span class="bd ${s.residence === "Living in" ? "blue" : ""}">${esc(s.residence)}</span> ` : ""}${s.training ? `<span class="bd">${esc(s.training)}</span>` : ""}${!s.residence && !s.training ? '<span class="muted">—</span>' : ""}</td>
@@ -1081,8 +1144,37 @@ function renderStudents(){
       <td class="r num nw ${f.outstanding > 0 ? "neg strong" : "muted"}">${f.outstanding > 0 ? money(f.outstanding) : "—"}</td>
       <td class="muted">${ic("chevron")}</td>
     </tr>`; }).join("")}</tbody></table>`;
+  if (pick) {
+    $("stList").querySelectorAll("[data-pick]").forEach(cb => cb.onchange = () => {
+      const id = cb.dataset.pick;
+      V.stSel = cb.checked ? V.stSel.concat([id]) : V.stSel.filter(x => x !== id);
+      renderStudents();
+    });
+    $("stPickAll").onchange = e => {
+      const ids = list.map(x => x.id);
+      V.stSel = e.target.checked ? [...new Set(V.stSel.concat(ids))] : V.stSel.filter(x => ids.indexOf(x) < 0);
+      renderStudents();
+    };
+  }
 }
 
+function admBox(s){
+  const a = ADM[s.id] || computeAdmission(s);
+  const red = a.balance > 0;
+  return `<h3 class="sec-h">Admission fee</h3>
+    <div class="card section-gap" style="${red ? "border-color:var(--red-line);background:var(--red-soft)" : ""}">
+      <div class="admrow">
+        <div><div class="l">Admission fee</div><div class="v">${a.fee > 0 ? money(a.fee) : "Not set"}</div></div>
+        <div><div class="l">Paid</div><div class="v">${money(a.paid)}</div></div>
+        <div><div class="l ${red ? "neg" : ""}">Left to pay</div><div class="v ${red ? "neg" : ""}">${money(a.balance)}</div></div>
+        <div><div class="l">Status</div><div class="v" style="font-size:14px;padding-top:4px">${admBadge(a)}${a.lastPaid ? ` <span class="muted" style="font-size:12.5px;font-weight:400">last paid ${fmtD(a.lastPaid)}</span>` : ""}</div></div>
+        <div class="acts" style="justify-content:flex-end;align-self:center">
+          <button class="btn outline sm" data-act="setAdmFee" data-id="${esc(s.id)}">${ic("pencil")}${a.fee > 0 ? "Change" : "Set fee"}</button>
+          ${red || !(a.fee > 0) ? `<button class="btn sm ${red ? "danger" : ""}" data-act="payAdm" data-id="${esc(s.id)}">${ic("cash")}Receive admission fee</button>` : ""}
+        </div>
+      </div>
+    </div>`;
+}
 function renderStudentPage(){
   const s = DATA.students.find(x => x.id === V.studentId);
   const f = FEES[s.id];
@@ -1104,10 +1196,12 @@ function renderStudentPage(){
         <button class="icon-btn del" title="Delete student" data-act="deleteStudent" data-id="${esc(s.id)}" style="width:40px;height:40px">${ic("trash")}</button>
         <button class="btn outline" data-act="editStudent" data-id="${esc(s.id)}">${ic("pencil")}Edit</button>
         <button class="btn outline" data-act="sellClothing" data-id="${esc(s.id)}">${ic("shirt")}Sell clothing</button>
-        <button class="btn" data-act="payFee" data-id="${esc(s.id)}">${ic("cash")}Receive payment</button>
+        <button class="btn" data-act="payFee" data-id="${esc(s.id)}">${ic("cash")}Receive monthly fee</button>
       </div>
     </div>
 
+    ${admBox(s)}
+    <h3 class="sec-h">Monthly fee</h3>
     <div class="stats">
       <div class="card stat" style="${f.outstanding > 0 ? "border-color:var(--red-line);background:var(--red-soft)" : ""}">
         <div class="l ${f.outstanding > 0 ? "neg" : ""}">${ic(f.outstanding > 0 ? "alert" : "checkc")}Due now</div>
@@ -1121,7 +1215,7 @@ function renderStudentPage(){
 
     <div class="grid2">
       <div class="tcard">
-        <div class="card-h" style="padding-bottom:14px"><h3>Fee schedule</h3></div>
+        <div class="card-h" style="padding-bottom:14px"><h3>Monthly fee by month</h3></div>
         <div class="tscroll"><table class="t">
           <thead><tr><th>Month</th><th>Due date</th><th class="r">Fee</th><th class="r">Paid</th><th>Status</th></tr></thead>
           <tbody>${f.items.filter(it => it.due <= today() || it === f.next || it.paid > 0).reverse().map(it => `<tr>
@@ -1155,7 +1249,7 @@ function renderStudentPage(){
       ${pays.length ? `<table class="t"><thead><tr><th>Receipt</th><th>Date</th><th>For</th><th>Method</th><th class="r">Amount</th><th class="hide-s">Received by</th><th></th></tr></thead><tbody>
         ${pays.map(p => `<tr>
           <td class="strong nw">${esc(p.id)}</td><td class="nw">${fmtD(p.date)}</td>
-          <td>${p.months ? esc(monthsText(p.months)) : esc(p.kind)}${p.remarks ? `<div class="sub">${esc(p.remarks)}</div>` : ""}</td>
+          <td>${p.kind === "Admission Fee" ? '<span class="bd blue">Admission fee</span>' : p.kind === "Clothing" ? esc(p.kind) : "Monthly fee" + (p.months ? " · " + esc(monthsText(p.months)) : "")}${p.remarks ? `<div class="sub">${esc(p.remarks)}</div>` : ""}</td>
           <td class="nw">${esc(p.method)}</td><td class="r num strong nw">${money(p.amount)}</td>
           <td class="hide-s">${esc(p.createdBy)}${p.updatedBy ? `<div class="sub">edited by ${esc(p.updatedBy)}</div>` : ""}</td>
           <td><div class="acts">
@@ -1170,6 +1264,74 @@ function renderStudentPage(){
       <div class="card-h" style="padding-bottom:14px"><h3>Clothing</h3><div class="sp"></div><button class="btn outline sm" data-act="sellClothing" data-id="${esc(s.id)}">${ic("plus")}Sell clothing</button></div>
       ${clo.length ? clothingTable(clo, true) : emptyBox("shirt", "No clothing yet", "Clothing sold to this student will appear here.")}
     </div>`;
+}
+
+/* ---------- admission fees ---------- */
+function renderAdmFees(){
+  const all = DATA.students, A = id => ADM[id] || { status: "none", fee: 0, paid: 0, balance: 0 };
+  const cnt = k => all.filter(x => k === "all" || A(x.id).status === k).length;
+  const tabs = [["unpaid", "Unpaid"], ["partial", "Part paid"], ["paid", "Paid"], ["none", "No fee set"], ["all", "All"]];
+  V.afFilter = V.afFilter || "all";
+  $("afChips").innerHTML = tabsHtml("afFilter", tabs.map(([k, l]) => [k, `${l} ${cnt(k)}`]), V.afFilter);
+  const tot = sum(all, x => A(x.id).fee), got = sum(all, x => A(x.id).paid), owe = sum(all, x => A(x.id).balance);
+  $("afStrip").innerHTML = `
+    <div class="card stat"><div class="l">${ic("receipt")}Admission fees</div><div class="v">${money(tot)}</div><div class="s">${all.filter(x => A(x.id).fee > 0).length} students with a fee</div></div>
+    <div class="card stat"><div class="l">${ic("checkc")}Collected</div><div class="v">${money(got)}</div><div class="s">${cnt("paid")} fully paid</div></div>
+    <div class="card stat" style="${owe > 0 ? "border-color:var(--red-line);background:var(--red-soft)" : ""}"><div class="l ${owe > 0 ? "neg" : ""}">${ic(owe > 0 ? "alert" : "checkc")}To collect</div><div class="v ${owe > 0 ? "neg" : ""}">${money(owe)}</div><div class="s ${owe > 0 ? "neg" : ""}">${cnt("unpaid") + cnt("partial")} not fully paid</div></div>`;
+  const q = (V.afQ || "").trim().toLowerCase();
+  const rank = { unpaid: 0, partial: 1, none: 2, paid: 3 };
+  const list = all.filter(x => (V.afFilter === "all" || A(x.id).status === V.afFilter) && (!q || [x.name, x.id, x.phone].join(" ").toLowerCase().includes(q)))
+    .sort((a, b) => rank[A(a.id).status] - rank[A(b.id).status] || a.name.localeCompare(b.name));
+  if (!list.length) { $("afList").innerHTML = emptyBox("receipt", all.length ? "Nothing here" : "No students yet", all.length ? "Try another filter or search." : "Add admissions first."); return; }
+  $("afList").innerHTML = `<table class="t"><thead><tr><th>Student</th><th class="hide-s">Admitted</th><th class="r">Admission fee</th><th class="r">Paid</th><th class="r">Balance</th><th class="hide-s">Last paid</th><th>Status</th><th></th></tr></thead><tbody>
+    ${list.map(x => { const a = A(x.id); return `<tr>
+      <td><div class="person"><div class="avatar">${esc(initials(x.name))}</div><div><a href="#" class="strong" style="text-decoration:none" data-act="openStudent" data-id="${esc(x.id)}">${esc(x.name)}</a><div class="sub">${esc(x.id)}${x.phone ? " · " + esc(x.phone) : ""}</div></div></div></td>
+      <td class="hide-s nw">${fmtD(x.admissionDate)}</td>
+      <td class="r num nw">${a.fee > 0 ? money(a.fee) : '<span class="muted">—</span>'}</td>
+      <td class="r num nw">${a.paid > 0 ? money(a.paid) : '<span class="muted">—</span>'}</td>
+      <td class="r num nw ${a.balance > 0 ? "neg strong" : "muted"}">${a.balance > 0 ? money(a.balance) : "—"}</td>
+      <td class="hide-s nw">${a.lastPaid ? fmtD(a.lastPaid) : '<span class="muted">—</span>'}</td>
+      <td>${admBadge(a)}</td>
+      <td><div class="acts">
+        ${a.balance > 0 ? `<button class="btn outline sm" data-act="payAdm" data-id="${esc(x.id)}">Receive</button>` : ""}
+        <button class="icon-btn" title="Set admission fee" data-act="setAdmFee" data-id="${esc(x.id)}">${ic("pencil")}</button>
+      </div></td></tr>`; }).join("")}</tbody></table>`;
+}
+function admissionPayForm(st, pay){
+  const a = computeAdmission(st, pay ? pay.id : null), isNew = !pay;
+  if (isNew && !(a.fee > 0)) { setAdmFeeForm(st, true); return; }
+  openForm({
+    title: isNew ? "Receive admission fee" : "Edit admission fee payment " + pay.id, sub: `${esc(st.name)} (${esc(st.id)})`,
+    submit: isNew ? "Save payment" : "Save changes",
+    body: `<div class="note ${a.balance > 0 ? "red" : ""}">${ic(a.balance > 0 ? "alert" : "info")}<div>Admission fee ${money(a.fee)} · paid ${money(a.paid)} · <b>left ${money(a.balance)}</b></div></div>
+      <div class="fgrid">
+        ${fld("Amount received (Rs.)", inp("amount", isNew ? a.balance : pay.amount, 'type="number" min="0.01" step="0.01"'))}
+        ${fld("Date", inp("date", isNew ? today() : pay.date, 'type="date"'))}
+        ${fld("Payment method", seg("method", METHODS, isNew ? "Cash" : pay.method), "full")}
+        ${fld("Remarks", inp("remarks", isNew ? "" : pay.remarks, 'maxlength="150" placeholder="Optional"'), "full")}
+      </div>`,
+    async onSubmit(v){
+      if (!(Number(v.amount) > 0)) throw new Error("Please enter the amount received.");
+      if (Number(v.amount) > a.balance + 0.001) throw new Error(`Only ${money(a.balance)} of the admission fee is left to pay.`);
+      save("payments", { ...(isNew ? {} : { id: pay.id }), kind: "Admission Fee", studentId: st.id, amount: v.amount, date: v.date, method: v.method, remarks: v.remarks });
+      const left = r2(a.balance - Number(v.amount));
+      toast(`Admission fee ${money(Number(v.amount))} received` + (left > 0 ? ` · ${money(left)} still to pay` : " · fully paid"));
+    }
+  });
+}
+function setAdmFeeForm(st, thenPay){
+  openForm({
+    title: "Admission fee", sub: `${esc(st.name)} (${esc(st.id)})`, submit: thenPay ? "Save and receive payment" : "Save",
+    body: `${thenPay ? `<div class="note">${ic("info")}<div>No admission fee is set for this student yet. Set the amount first.</div></div>` : ""}
+      <div class="fgrid">${fld("Admission fee (Rs.)", inp("admissionFee", st.admissionFee || "", 'type="number" min="0" step="0.01" placeholder="0 = no admission fee"'))}<div></div></div>`,
+    async onSubmit(v){
+      const fee = Number(v.admissionFee) || 0, paid = (ADM[st.id] || {}).paid || 0;
+      if (fee < paid - 0.001) throw new Error(`${money(paid)} is already paid, so the fee can't be less than that.`);
+      save("students", { id: st.id, admissionFee: fee });
+      toast("Admission fee saved");
+      if (thenPay && fee > 0) setTimeout(() => admissionPayForm(DATA.students.find(x => x.id === st.id)), 50);
+    }
+  });
 }
 
 /* ---------- staff & salary ---------- */
@@ -1601,11 +1763,18 @@ function studentForm(s){
       ${fld("Fee due day", inp("dueDay", s.dueDay || "", 'type="number" min="1" max="31" placeholder="Same as admission day"') + '<div class="hint">Day of the month the fee is due.</div>')}
       <div class="full" id="feeFromBox" hidden>${fld("New fee starts from", inp("feeFrom", today(), 'type="date"') + '<div class="hint">Months before this date keep the old fee.</div>')}</div>
       ${fld("Admission fee (one-time)", inp("admissionFee", s.admissionFee || "", 'type="number" min="0" step="0.01" placeholder="Optional"'))}
+      ${isNew ? fld("Admission fee paid now (Rs.)", inp("admPaid", "", 'type="number" min="0" step="0.01" placeholder="0"') + '<div class="hint">Same as the fee if paid in full; less for part payment.</div>') : ""}
+      ${isNew ? `<div class="full" id="admMethod" hidden>${fld("Paid by", seg("admMethod", METHODS, "Cash"))}</div>` : ""}
       ${isNew ? "" : fld("Status", seg("status", ["Active", "Left"], s.status))}
       ${isNew ? "" : `<div id="leftBox">${fld("Left on", inp("leftDate", s.leftDate || today(), 'type="date"'))}</div>`}
       ${fld("Notes", `<textarea name="notes" maxlength="400" placeholder="Optional">${esc(s.notes)}</textarea>`, "full")}
     </div>`,
     onInit(f){
+      if (isNew) {
+        const af = f.elements.admissionFee, ap = f.elements.admPaid; let touched = false;
+        af.oninput = () => { if (!touched) ap.value = af.value; $("admMethod").hidden = !(Number(ap.value) > 0); };
+        ap.oninput = () => { touched = true; $("admMethod").hidden = !(Number(ap.value) > 0); };
+      }
       const dob = f.elements.dob, showAge = () => $("ageHint").textContent = dob.value ? `Age ${ageFrom(dob.value)}` : "";
       dob.oninput = showAge; showAge();
       const fee = f.elements.monthlyFee, box = $("feeFromBox");
@@ -1621,7 +1790,9 @@ function studentForm(s){
       if (!v.admissionDate) throw new Error("Please choose the admission date.");
       if (v.monthlyFee === "" || !(Number(v.monthlyFee) >= 0)) throw new Error("Please enter the monthly fee (0 if none).");
       const rec = { ...v };
-      delete rec.feeFrom;
+      delete rec.feeFrom; delete rec.admPaid; delete rec.admMethod;
+      const admPaid = isNew ? Number(v.admPaid) || 0 : 0;
+      if (admPaid > (Number(v.admissionFee) || 0) + 0.001) throw new Error("Admission fee paid now can't be more than the admission fee.");
       rec.training = v.training || "";
       rec.residence = v.residence || "";
       rec.age = v.dob ? ageFrom(v.dob) : (s.age || "");
@@ -1633,8 +1804,9 @@ function studentForm(s){
         if (v.status !== "Left") rec.leftDate = "";
       }
       const r = save("students", rec);
+      if (isNew && admPaid > 0) save("payments", { kind: "Admission Fee", studentId: r.id, amount: admPaid, date: v.admissionDate || today(), method: v.admMethod || "Cash", remarks: "" });
       if (isNew) { V.studentId = r.id; showTab("students"); }
-      toast(isNew ? `${v.name} admitted` : "Changes saved");
+      toast(isNew ? `${v.name} admitted` + (admPaid > 0 ? ` · admission fee ${money(admPaid)} received` : "") : "Changes saved");
     }
   });
 }
@@ -1701,7 +1873,7 @@ function monthPayForm({ f, pay, title, sub, question, amountLabel, save }){
 function paymentForm(student, pay){
   monthPayForm({
     f: computeFees(student, pay ? pay.id : null), pay,
-    title: pay ? "Edit payment " + pay.id : "Receive payment", sub: `Monthly fee · ${esc(student.name)} (${esc(student.id)})`,
+    title: pay ? "Edit payment " + pay.id : "Receive monthly fee", sub: `Monthly fee · ${esc(student.name)} (${esc(student.id)})`,
     question: "Which month(s) is this payment for?", amountLabel: "Amount received (Rs.)",
     async save(rec, months){
       const r = save("payments", { ...rec, kind: "Monthly Fee", studentId: student.id });
@@ -2030,7 +2202,8 @@ function readSheet(grid, fileName){
     dob: col(x => /birth|dob/.test(x)),
     cit: col(x => /citizen/.test(x)),
     training: col(x => /training|army/.test(x)),
-    fee: col(x => /fee/.test(x))
+    fee: col(x => /fee/.test(x) && !/admi/.test(x)),
+    admFee: col(x => /admi/.test(x) && /fee/.test(x))
   };
   const get = (r, i) => i >= 0 ? r[i] : "";
   const phone = v => { const t = clean(v); return /^[0-9]+([.]0+)?$/.test(t) ? t.split(".")[0] : t; };
@@ -2043,7 +2216,7 @@ function readSheet(grid, fileName){
       residence: residenceOf(C.stay.map(j => r[j]).filter(v => clean(v)).join(" ")),
       phone: phone(get(r, C.phone)), guardianPhone: phone(get(r, C.pphone)), guardian: clean(get(r, C.pname)),
       address: clean(get(r, C.address)), dob: toIso(get(r, C.dob)), citizenship: clean(get(r, C.cit)), training: clean(get(r, C.training)),
-      monthlyFee: C.fee >= 0 ? clean(get(r, C.fee)) : "", notes: []
+      monthlyFee: C.fee >= 0 ? clean(get(r, C.fee)) : "", admissionFee: C.admFee >= 0 ? clean(get(r, C.admFee)) : "", notes: []
     };
     const key = o.name.toLowerCase();
     if (!o.admissionDate) o.notes.push(["amber", "No arrival date"]);
@@ -2110,7 +2283,7 @@ $("stFile").onchange = async ev => {
 async function runImport(btn){
   const imp = V.imp; if (!imp) return;
   const rows = imp.rows.filter(r => r.include).map(r => ({ name: r.name, admissionDate: r.admissionDate, residence: r.residence, phone: r.phone,
-    guardianPhone: r.guardianPhone, guardian: r.guardian, address: r.address, dob: r.dob, citizenship: r.citizenship, training: r.training, monthlyFee: r.monthlyFee }));
+    guardianPhone: r.guardianPhone, guardian: r.guardian, address: r.address, dob: r.dob, citizenship: r.citizenship, training: r.training, monthlyFee: r.monthlyFee, admissionFee: r.admissionFee }));
   const fees = {}; Object.keys(V.impFees || {}).forEach(k => fees[k] = Number(V.impFees[k]) || 0);
   const opt = { fees, feeStart: V.impStart || today(), missingDate: V.impNoDate || today(), fileName: imp.fileName };
   if (!await confirmBox(`${rows.length} students will be added to Admissions.`, "Import", "", "Import students?")) return;
@@ -2154,8 +2327,11 @@ function printReceipt(id){
   id = realId(id);
   if (String(id).indexOf("tmp-") === 0) { toast("Still saving. Try again in a moment."); return; }
   const p = DATA.payments.find(x => x.id === id); if (!p) return;
-  let forTxt = p.months ? "Monthly fee – " + monthsText(p.months) : "Monthly fee", after = "";
-  if (p.kind === "Clothing") {
+  let forTxt = p.kind === "Admission Fee" ? "Admission fee" : p.months ? "Monthly fee – " + monthsText(p.months) : "Monthly fee", after = "";
+  if (p.kind === "Admission Fee") {
+    const a = ADM[p.studentId];
+    if (a) after = a.balance > 0 ? `${money(a.balance)} admission fee still due` : "Admission fee fully paid";
+  } else if (p.kind === "Clothing") {
     const c = DATA.clothing.find(x => x.id === p.refId);
     forTxt = c ? `Clothing – ${c.qty} × ${c.item}${c.size ? " (" + c.size + ")" : ""}` : "Clothing";
     if (c) after = c.due > 0 ? `${money(c.due)} still due on this item` : "Fully paid";
@@ -2259,8 +2435,13 @@ const ACT = {
   viewDue: () => { V.studentId = null; V.stFilter = "due"; showTab("students"); },
   printDues: () => printDues(),
   stFilter: id => { V.stFilter = id; renderStudents(); },
+  payAdm: id => admissionPayForm(findSt(id), null),
+  setAdmFee: id => setAdmFeeForm(findSt(id), false),
+  afFilter: id => { V.afFilter = id; renderAdmFees(); },
+  viewAdmDue: () => { V.afFilter = "all"; showTab("admfees"); },
   editPayment: id => {
     const p = DATA.payments.find(x => x.id === id); if (!p) return;
+    if (p.kind === "Admission Fee") { admissionPayForm(findSt(p.studentId), p); return; }
     if (p.kind === "Clothing") clothingPayForm(DATA.clothing.find(c => c.id === p.refId), p);
     else paymentForm(findSt(p.studentId), p);
   },
@@ -2312,6 +2493,27 @@ const ACT = {
     deleteWithRecords({ key: "staff", id, name: x.name, what: "staff member",
       linked: sp.length ? [`${sp.length} salary payment(s) totalling ${money(sum(sp, p => p.amount))}`, "their entries in Income & Expenses"] : [],
       after: () => { V.staffId = null; showTab("staff"); } });
+  },
+  stClearSel: () => { V.stSel = []; renderStudents(); },
+  bulkDeleteStudents: () => {
+    const ids = V.stSel.slice(); if (!ids.length) return;
+    const cl = DATA.clothing.filter(c => ids.indexOf(c.studentId) >= 0), cids = cl.map(c => c.id);
+    const pays = DATA.payments.filter(p => ids.indexOf(p.studentId) >= 0 || cids.indexOf(p.refId) >= 0);
+    const names = DATA.students.filter(x => ids.indexOf(x.id) >= 0).map(x => x.name);
+    openForm({
+      title: `Delete ${ids.length} student${ids.length > 1 ? "s" : ""}?`, sub: ids.length === DATA.students.length ? "This is every student in Admissions." : "",
+      submit: `Delete ${ids.length} student${ids.length > 1 ? "s" : ""}`, cls: "danger",
+      body: `<div class="note red">${ic("alert")}<div><b>${esc(names.slice(0, 8).join(", "))}${names.length > 8 ? ` and ${names.length - 8} more` : ""}</b>` +
+        (pays.length || cl.length ? `<br><br>This also deletes:${pays.length ? `<br>${pays.length} payment(s) totalling ${money(sum(pays, p => p.amount))}` : ""}${cl.length ? `<br>${cl.length} clothing sale(s)` : ""}${pays.length ? "<br>their entries in Income &amp; Expenses" : ""}` : "") +
+        `<br><br>Copies of everything are kept in the Deleted Records tab of the Google Sheet.</div></div>
+        ${fld('Type <b>DELETE</b> to confirm', inp("confirm", "", 'autocomplete="off" placeholder="DELETE"'))}`,
+      async onSubmit(v){
+        if (v.confirm !== "DELETE") throw new Error("Type DELETE in capital letters to confirm.");
+        enqueue("deleteMany", "students", { ids, all: true });
+        V.stSel = []; V.studentId = null; renderStudents();
+        toast(`${ids.length} student${ids.length > 1 ? "s" : ""} deleted`);
+      }
+    });
   },
   deleteStudent: id => {
     const s = DATA.students.find(y => y.id === id); if (!s) return;
@@ -2368,6 +2570,7 @@ const ACT = {
 };
 document.addEventListener("click", e => {
   const t = e.target.closest("[data-tab]");
+  if (e.target.closest("[data-nopen]")) return;              /* ticking a row must not open it */
   if (t) { ({ students: () => V.studentId = null, staff: () => V.staffId = null, grocery: () => V.partyId = null }[t.dataset.tab] || (() => {}))(); showTab(t.dataset.tab); return; }
   const b = e.target.closest("[data-act]");
   if (!b || !ACT[b.dataset.act]) return;
@@ -2378,6 +2581,7 @@ document.addEventListener("click", e => {
 $("stQ").oninput = e => { V.stQ = e.target.value; renderStudents(); };
 $("clQ").oninput = e => { V.clQ = e.target.value; renderClothing(); };
 $("sfQ").oninput = e => { V.sfQ = e.target.value; renderStaff(); };
+$("afQ").oninput = e => { V.afQ = e.target.value; renderAdmFees(); };
 $("grQ").oninput = e => { V.grQ = e.target.value; renderGrocery(); };
 $("grCat").onchange = e => { V.grCat = e.target.value; renderGrocery(); };
 $("hiUserSel").onchange = e => { V.hiUser = e.target.value; renderHistory(); };
