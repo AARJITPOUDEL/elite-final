@@ -372,6 +372,7 @@
   </aside>
 
   <main class="main"><div class="main-in">
+    <div id="verBar"></div>
     <div id="dueBar"></div>
 
     <!-- HOSTEL FEE -->
@@ -728,6 +729,7 @@ function paintSync(){
   else if (lastOk) el.innerHTML = ic("cloud") + "Saved " + new Date(lastOk).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
   else el.textContent = "";
 }
+const APP_VERSION = "2026-12-09c";   // must match APP_VERSION in Code.gs
 function setData(d){
   LAST = d;
   DATA = JSON.parse(JSON.stringify(d));
@@ -950,11 +952,13 @@ function buildSchedule(opts){
   const status = outstanding > 0 ? (lateDays > 0 ? "overdue" : "today") : left ? "left" : (next && daysBetween(T, next.due) <= 3) ? "soon" : "clear";
   return { items, outstanding, lateDays, oldest, next, status, paidTotal: r2(sum(pays, p => p.amount)), credit: pool, paidTill };
 }
-/* an older import marked paid months with a 0 fee ("admission=0|later=fee"): remove that, so "paid before the app" is the only way */
+/* an older import marked paid months with a 0 fee: remove every 0 part while the student has a real fee */
+const hackZero = st => Number(st.monthlyFee) > 0 && String(st.feeHistory || "").split("|").some(p => p.split("=").length === 2 && Number(p.split("=")[1]) === 0);
 function cleanHist(st){
-  const parts = String(st.feeHistory || "").split("|").filter(Boolean).map(p => p.split("=")).sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
-  if (parts.length < 2 || parts[0][0] !== st.admissionDate || Number(parts[0][1]) !== 0) return st.feeHistory;
-  while (parts.length > 1 && Number(parts[0][1]) === 0) parts.shift();
+  if (!hackZero(st)) return st.feeHistory;
+  const parts = String(st.feeHistory || "").split("|").map(p => p.split("=")).filter(p => p.length === 2 && p[0] && Number(p[1]) > 0)
+    .sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
+  if (!parts.length) return st.admissionDate + "=" + Number(st.monthlyFee);
   parts[0][0] = st.admissionDate;
   return parts.map(p => p.join("=")).join("|");
 }
@@ -971,6 +975,7 @@ function legacyAdm(st, excludeId){
 }
 function computeFees(st, excludeId){
   if (!st.admissionDate) return { items: [], outstanding: 0, status: "clear", paidTotal: 0, credit: 0, lateDays: 0 };
+  if (hackZero(st)) st = { ...st, feeHistory: cleanHist(st), paidBefore: st.paidBefore || firstPaid(st) };   // old import: first month paid at admission
   const cut = legacyAdm(st, null);
   return buildSchedule({
     start: st.admissionDate, day: Number(st.dueDay) || Number(st.admissionDate.slice(8, 10)), amountAt: d => feeAt(st, d), before: st.paidBefore || "",
@@ -1026,6 +1031,10 @@ const emptyBox = (icon, title, text, btn) => `<div class="empty">${ic(icon)}<b>$
 /* ═══════════════════ RENDER ═══════════════════ */
 function renderAll(){
   if (!DATA) return;
+  $("verBar").innerHTML = DATA.version === APP_VERSION ? "" : `<div class="alert" style="margin-bottom:16px"><div class="alert-h">${ic("alert")}<div>
+      <div class="alert-t">The Google side (Code.gs) is out of date</div>
+      <div class="alert-d">This page is newer than the Code.gs in Apps Script, so some changes will not be saved correctly.
+      Open Apps Script, paste the new Code.gs, click Save, then Deploy → Manage deployments → pencil → Version: New version → Deploy.</div></div></div></div>`;
   $("meName").textContent = DATA.user;
   $("meAvatar").textContent = initials(DATA.user.replace(/_/g, " "));
   $("sheetLink").href = DATA.sheetUrl || "#";
@@ -1212,7 +1221,7 @@ function admBox(s){
 }
 function renderStudentPage(){
   const s = DATA.students.find(x => x.id === V.studentId);
-  const f = FEES[s.id];
+  const f = FEES[s.id], pb = s.paidBefore || (hackZero(s) ? firstPaid(s) : "");
   $("stListView").hidden = true; $("stPage").hidden = false;
   const pays = DATA.payments.filter(p => p.studentId === s.id && p.kind === "Monthly Fee").sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
   const curFee = (Number(s.monthlyFee) || 0);
@@ -1233,7 +1242,7 @@ function renderStudentPage(){
     </div>
 
     <div class="sec-row"><h3 class="sec-h">Hostel fee</h3>
-      <button class="btn ghost sm" data-act="oldPaid" data-id="${esc(s.id)}">${ic("checkc")}${s.paidBefore ? (s.paidBefore === s.admissionDate ? "First month paid at admission" : "Paid before app: up to " + esc(monthLbl(s.paidBefore))) : "Months paid before the app?"}</button></div>
+      <button class="btn ghost sm" data-act="oldPaid" data-id="${esc(s.id)}">${ic("checkc")}${pb ? (pb === s.admissionDate ? "First month paid at admission" : "Paid before app: up to " + esc(monthLbl(pb))) : "Months paid before the app?"}</button></div>
     <div class="stats">
       <div class="card stat" style="${f.outstanding > 0 ? "border-color:var(--red-line);background:var(--red-soft)" : ""}">
         <div class="l ${f.outstanding > 0 ? "neg" : ""}">${ic(f.outstanding > 0 ? "alert" : "checkc")}Due now</div>
@@ -1251,7 +1260,7 @@ function renderStudentPage(){
         <div class="tscroll"><table class="t">
           <thead><tr><th>Month</th><th>Due date</th><th class="r">Fee</th><th class="r">Paid</th><th>Status</th></tr></thead>
           <tbody>${f.items.filter(it => it.due <= today() || it === f.next || it.paid > 0).reverse().map(it => `<tr>
-            <td class="strong nw">${esc(it.label)}</td><td class="nw">${fmtD(it.due)}</td><td class="r num">${num(it.amount)}</td><td class="r num">${it.before ? `<span class="muted">${s.paidBefore === s.admissionDate ? "at admission" : "old register"}</span>` : num(it.paid)}${it.state === "partial" ? `<div class="sub neg">${num(it.left)} left</div>` : ""}</td>
+            <td class="strong nw">${esc(it.label)}</td><td class="nw">${fmtD(it.due)}</td><td class="r num">${num(it.amount)}</td><td class="r num">${it.before ? `<span class="muted">${pb === s.admissionDate ? "at admission" : "old register"}</span>` : num(it.paid)}${it.state === "partial" ? `<div class="sub neg">${num(it.left)} left</div>` : ""}</td>
             <td><span class="bd ${st[it.state][0]}">${st[it.state][1]}</span></td></tr>`).join("")}</tbody>
         </table></div>
       </div>
