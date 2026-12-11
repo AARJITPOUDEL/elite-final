@@ -729,7 +729,7 @@ function paintSync(){
   else if (lastOk) el.innerHTML = ic("cloud") + "Saved " + new Date(lastOk).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
   else el.textContent = "";
 }
-const APP_VERSION = "2026-12-09c";   // must match APP_VERSION in Code.gs
+const APP_VERSION = "2026-12-11a";   // must match APP_VERSION in Code.gs
 function setData(d){
   LAST = d;
   DATA = JSON.parse(JSON.stringify(d));
@@ -836,7 +836,7 @@ function previewApply(D, it){
   }
   if (it.fn === "setPaidBefore") {
     (it.payload.ids || []).forEach(x => { const o = D.students.find(y => y.id === realId(x)); if (!o) return;
-      o.feeHistory = cleanHist(o); o.paidBefore = it.payload.first ? firstPaid(o, D.payments) : (it.payload.date || ""); });
+      o.feeHistory = cleanHist(o); o.paidBefore = it.payload.date || ""; });
     return;
   }
   if (it.fn !== "saveRecord") return;
@@ -915,6 +915,7 @@ const salaryAt = (sf, d) => histAt(sf.salaryHistory, sf.salary, d);
 const FUTURE_MONTHS = 3;               // upcoming months offered for advance payment
 
 /* One monthly schedule. offset 0: due at the start of the month (fees). offset 1: due after the month is worked (salary). */
+const dayBefore = iso => { const d = new Date(iso + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() - 1); return d.toISOString().slice(0, 10); };
 function buildSchedule(opts){
   const { start, day, amountAt, stop, offset, extras, left, before } = opts, ahead = opts.ahead || FUTURE_MONTHS;
   let pays = opts.pays;
@@ -924,7 +925,7 @@ function buildSchedule(opts){
     const from = k === 0 ? start : addMonths(start, k, day);
     if (stop && from > stop) break;
     const due = offset ? addMonths(start, k + offset, day) : from;
-    items.push({ key: from.slice(0, 7), label: monthLbl(from), due, amount: amountAt(from), monthly: true, before: !!(before && from <= before) });
+    items.push({ key: from.slice(0, 7), label: monthLbl(from), from, to: dayBefore(addMonths(start, k + 1, day)), due, amount: amountAt(from), monthly: true, before: !!(before && from <= before) });
     if (due > T && ++future >= ahead) break;
   }
   items.forEach(it => it.paid = 0);
@@ -963,7 +964,6 @@ function cleanHist(st){
   return parts.map(p => p.join("=")).join("|");
 }
 /* "first month only": paid at admission, unless a hostel fee payment is already saved for it */
-const firstPaid = (st, pays) => (pays || DATA.payments).some(p => p.studentId === st.id && p.kind === "Monthly Fee") ? "" : st.admissionDate;
 /* older payments could include the admission fee among their months ("ADM"): that part counts as admission fee */
 function legacyAdm(st, excludeId){
   let left = Number(st.admissionFee) || 0;
@@ -975,11 +975,12 @@ function legacyAdm(st, excludeId){
 }
 function computeFees(st, excludeId){
   if (!st.admissionDate) return { items: [], outstanding: 0, status: "clear", paidTotal: 0, credit: 0, lateDays: 0 };
-  if (hackZero(st)) st = { ...st, feeHistory: cleanHist(st), paidBefore: st.paidBefore || firstPaid(st) };   // old import: first month paid at admission
+  if (hackZero(st)) st = { ...st, feeHistory: cleanHist(st) };                      // old import: 0 fee months
+  if (st.paidBefore && st.paidBefore === st.admissionDate) st = { ...st, paidBefore: "" };   // nothing is paid at admission
   const cut = legacyAdm(st, null);
   return buildSchedule({
     start: st.admissionDate, day: Number(st.dueDay) || Number(st.admissionDate.slice(8, 10)), amountAt: d => feeAt(st, d), before: st.paidBefore || "",
-    stop: st.status === "Left" ? (st.leftDate || today()) : null, offset: 0, left: st.status === "Left",
+    stop: st.status === "Left" ? (st.leftDate || today()) : null, offset: 1, left: st.status === "Left",   // paid at the end of each month
     pays: DATA.payments.filter(p => p.studentId === st.id && p.kind === "Monthly Fee" && p.id !== excludeId)
       .map(p => cut[p.id] ? { ...p, amount: r2(p.amount - cut[p.id]), months: String(p.months).split(",").filter(k => k !== "ADM").join(",") } : p)
       .filter(p => p.amount > 0)
@@ -1221,7 +1222,7 @@ function admBox(s){
 }
 function renderStudentPage(){
   const s = DATA.students.find(x => x.id === V.studentId);
-  const f = FEES[s.id], pb = s.paidBefore || (hackZero(s) ? firstPaid(s) : "");
+  const f = FEES[s.id], pb = s.paidBefore && s.paidBefore !== s.admissionDate ? s.paidBefore : "";
   $("stListView").hidden = true; $("stPage").hidden = false;
   const pays = DATA.payments.filter(p => p.studentId === s.id && p.kind === "Monthly Fee").sort((a, b) => b.date.localeCompare(a.date) || b.id.localeCompare(a.id));
   const curFee = (Number(s.monthlyFee) || 0);
@@ -1242,7 +1243,7 @@ function renderStudentPage(){
     </div>
 
     <div class="sec-row"><h3 class="sec-h">Hostel fee</h3>
-      <button class="btn ghost sm" data-act="oldPaid" data-id="${esc(s.id)}">${ic("checkc")}${pb ? (pb === s.admissionDate ? "First month paid at admission" : "Paid before app: up to " + esc(monthLbl(pb))) : "Months paid before the app?"}</button></div>
+      <button class="btn ghost sm" data-act="oldPaid" data-id="${esc(s.id)}">${ic("checkc")}${pb ? "Paid before app: up to " + esc(monthLbl(pb)) : "Months paid before the app?"}</button></div>
     <div class="stats">
       <div class="card stat" style="${f.outstanding > 0 ? "border-color:var(--red-line);background:var(--red-soft)" : ""}">
         <div class="l ${f.outstanding > 0 ? "neg" : ""}">${ic(f.outstanding > 0 ? "alert" : "checkc")}Due now</div>
@@ -1250,7 +1251,7 @@ function renderStudentPage(){
         <div class="s ${f.outstanding > 0 ? "neg" : ""}">${f.outstanding > 0 ? `${lateText(f)} · since ${fmtD(f.oldest.due)}` : "All fees cleared"}</div>
       </div>
       <div class="card stat"><div class="l">${ic("calendar")}Next due</div><div class="v">${f.next ? money(f.next.left) : "—"}</div><div class="s">${f.next ? fmtD(f.next.due) : (s.status === "Left" ? "Student has left" : "—")}</div></div>
-      <div class="card stat"><div class="l">${ic("home")}Hostel fee</div><div class="v">${money(curFee)}</div><div class="s">Due on day ${esc(s.dueDay || +s.admissionDate.slice(8))} each month</div></div>
+      <div class="card stat"><div class="l">${ic("home")}Hostel fee</div><div class="v">${money(curFee)}</div><div class="s">Paid at the end of each month · day ${esc(s.dueDay || +s.admissionDate.slice(8))}</div></div>
       <div class="card stat"><div class="l">${ic("checkc")}Total paid</div><div class="v">${money(f.paidTotal)}</div><div class="s">${f.paidTill ? "Paid up to " + f.paidTill : "No months paid yet"}${f.credit > 0 ? ` · advance ${money(f.credit)}` : ""}</div></div>
     </div>
 
@@ -1258,9 +1259,9 @@ function renderStudentPage(){
       <div class="tcard">
         <div class="card-h" style="padding-bottom:14px"><h3>Hostel fee by month</h3></div>
         <div class="tscroll"><table class="t">
-          <thead><tr><th>Month</th><th>Due date</th><th class="r">Fee</th><th class="r">Paid</th><th>Status</th></tr></thead>
+          <thead><tr><th>Month stayed</th><th>Pay on</th><th class="r">Fee</th><th class="r">Paid</th><th>Status</th></tr></thead>
           <tbody>${f.items.filter(it => it.due <= today() || it === f.next || it.paid > 0).reverse().map(it => `<tr>
-            <td class="strong nw">${esc(it.label)}</td><td class="nw">${fmtD(it.due)}</td><td class="r num">${num(it.amount)}</td><td class="r num">${it.before ? `<span class="muted">${pb === s.admissionDate ? "at admission" : "old register"}</span>` : num(it.paid)}${it.state === "partial" ? `<div class="sub neg">${num(it.left)} left</div>` : ""}</td>
+            <td class="strong nw">${esc(it.label)}<div class="sub" style="font-weight:400">${fmtD(it.from)} – ${fmtD(it.to)}</div></td><td class="nw">${fmtD(it.due)}</td><td class="r num">${num(it.amount)}</td><td class="r num">${it.before ? `<span class="muted">old register</span>` : num(it.paid)}${it.state === "partial" ? `<div class="sub neg">${num(it.left)} left</div>` : ""}</td>
             <td><span class="bd ${st[it.state][0]}">${st[it.state][1]}</span></td></tr>`).join("")}</tbody>
         </table></div>
       </div>
@@ -1878,11 +1879,11 @@ function studentForm(s){
       ${fld("Parent's phone", inp("guardianPhone", s.guardianPhone, 'type="tel" maxlength="30"'))}
       ${fld('Admission date <span class="req">*</span>', inp("admissionDate", s.admissionDate, 'type="date"'))}
       ${fld('Monthly hostel fee (Rs.) <span class="req">*</span>', inp("monthlyFee", curFee, 'type="number" min="0" step="0.01" placeholder="0 if none"'))}
-      ${fld("Fee due day", inp("dueDay", s.dueDay || "", 'type="number" min="1" max="31" placeholder="Same as admission day"') + '<div class="hint">Day of the month the hostel fee is due.</div>')}
+      ${fld("Fee due day", inp("dueDay", s.dueDay || "", 'type="number" min="1" max="31" placeholder="Same as admission day"') + '<div class="hint">Each month runs from this day, and is paid on this day of the next month.</div>')}
       <div class="full" id="feeFromBox" hidden>${fld("New fee starts from", inp("feeFrom", today(), 'type="date"') + '<div class="hint">Months before this date keep the old fee.</div>')}</div>
       ${fld("Admission fee (one-time)", inp("admissionFee", s.admissionFee || "", 'type="number" min="0" step="0.01" placeholder="Optional"'))}
       ${isNew ? fld("Admission fee paid now (Rs.)", inp("admPaid", "", 'type="number" min="0" step="0.01" placeholder="0"') + '<div class="hint">Same as the fee if paid in full; less for part payment.</div>') : ""}
-      ${isNew ? fld("Hostel fee paid now · first month (Rs.)", inp("hostPaid", "", 'type="number" min="0" step="0.01" placeholder="0"') + '<div class="hint">The first month starts on the admission day. Next fee is due the same day next month.</div>') : ""}
+      ${isNew ? `<div class="full hint">No hostel fee is taken at admission. The first hostel fee is paid one month after the admission date (admitted 22 Nov → pays on 22 Dec).</div>` : ""}
       ${isNew ? `<div class="full" id="admMethod" hidden>${fld("Paid by", seg("admMethod", METHODS, "Cash"))}</div>` : ""}
       ${isNew ? "" : fld("Status", seg("status", ["Active", "Left"], s.status))}
       ${isNew ? "" : `<div id="leftBox">${fld("Left on", inp("leftDate", s.leftDate || today(), 'type="date"'))}</div>`}
@@ -1890,12 +1891,10 @@ function studentForm(s){
     </div>`,
     onInit(f){
       if (isNew) {
-        const af = f.elements.admissionFee, ap = f.elements.admPaid, mf = f.elements.monthlyFee, hp = f.elements.hostPaid; let touched = false, hTouched = false;
-        const meth = () => $("admMethod").hidden = !(Number(ap.value) > 0 || Number(hp.value) > 0);
+        const af = f.elements.admissionFee, ap = f.elements.admPaid; let touched = false;
+        const meth = () => $("admMethod").hidden = !(Number(ap.value) > 0);
         af.oninput = () => { if (!touched) ap.value = af.value; meth(); };
         ap.oninput = () => { touched = true; meth(); };
-        mf.addEventListener("input", () => { if (!hTouched) hp.value = mf.value; meth(); });
-        hp.oninput = () => { hTouched = true; meth(); };
       }
       const dob = f.elements.dob, showAge = () => $("ageHint").textContent = dob.value ? `Age ${ageFrom(dob.value)}` : "";
       dob.oninput = showAge; showAge();
@@ -1912,8 +1911,8 @@ function studentForm(s){
       if (!v.admissionDate) throw new Error("Please choose the admission date.");
       if (v.monthlyFee === "" || !(Number(v.monthlyFee) >= 0)) throw new Error("Please enter the monthly hostel fee (0 if none).");
       const rec = { ...v };
-      delete rec.feeFrom; delete rec.admPaid; delete rec.admMethod; delete rec.hostPaid;
-      const admPaid = isNew ? Number(v.admPaid) || 0 : 0, hostPaid = isNew ? Number(v.hostPaid) || 0 : 0;
+      delete rec.feeFrom; delete rec.admPaid; delete rec.admMethod;
+      const admPaid = isNew ? Number(v.admPaid) || 0 : 0;
       if (admPaid > (Number(v.admissionFee) || 0) + 0.001) throw new Error("Admission fee paid now can't be more than the admission fee.");
       rec.training = v.training || "";
       rec.residence = v.residence || "";
@@ -1927,9 +1926,8 @@ function studentForm(s){
       }
       const r = save("students", rec);
       if (isNew && admPaid > 0) save("payments", { kind: "Admission Fee", studentId: r.id, amount: admPaid, date: v.admissionDate || today(), method: v.admMethod || "Cash", remarks: "" });
-      if (isNew && hostPaid > 0) save("payments", { kind: "Monthly Fee", studentId: r.id, amount: hostPaid, date: v.admissionDate || today(), method: v.admMethod || "Cash", remarks: "", months: v.admissionDate.slice(0, 7) });
       if (isNew) { V.afStudentId = r.id; showTab("admfees"); }
-      toast(isNew ? `${v.name} admitted` + (admPaid > 0 ? ` · admission fee ${money(admPaid)} received` : "") + (hostPaid > 0 ? ` · hostel fee ${money(hostPaid)} received` : "") : "Changes saved");
+      toast(isNew ? `${v.name} admitted` + (admPaid > 0 ? ` · admission fee ${money(admPaid)} received` : "")  : "Changes saved");
     }
   });
 }
@@ -1973,10 +1971,10 @@ function oldPaidForm(ids){
   const endK = addMonths(T.slice(0, 7) + "-01", 2, 1).slice(0, 7), prevK = addMonths(T.slice(0, 7) + "-01", -1, 1).slice(0, 7);
   const keys = [];
   for (let k = 0; k < 240; k++) { const key = addMonths(first.slice(0, 7) + "-01", k, 1).slice(0, 7); keys.push(key); if (key >= endK) break; }
-  const cur = one ? (one.paidBefore && one.paidBefore === one.admissionDate ? "FIRST" : String(one.paidBefore || "").slice(0, 7)) : "";
-  const def = one && cur ? cur : "FIRST";
+  const cur = one && one.paidBefore && one.paidBefore !== one.admissionDate ? String(one.paidBefore).slice(0, 7) : "";
+  const def = cur;
   const endOf = key => key ? `${key}-${pad2(new Date(+key.slice(0, 4), +key.slice(5, 7), 0).getDate())}` : "";
-  const dateFor = (s, key) => key === "FIRST" ? firstPaid(s) : endOf(key);
+  const dateFor = (s, key) => endOf(key);
   const dueWith = key => r2(sum(list, s => computeFees({ ...s, feeHistory: cleanHist(s), paidBefore: dateFor(s, key) }).outstanding));
   const now = r2(sum(list, s => FEES[s.id].outstanding));
   openForm({
@@ -1986,12 +1984,10 @@ function oldPaidForm(ids){
     body: `<div class="note">${ic("info")}<div>Use this when fees were already paid <b>before you started using this app</b> (for example in the old register).
         Choose the last month that was paid. Those months show as <b>Paid earlier</b> and are not asked again. The fee is asked from the next month.</div></div>
       ${fld("Fees already paid up to (month)", `<select name="upto" id="opUpto">
-        <option value="FIRST" ${def === "FIRST" ? "selected" : ""}>Only the first month · paid on the admission day</option>
         <option value="">Nothing paid before · charge from admission</option>
         ${keys.slice().reverse().map(k => `<option value="${k}" ${k === def ? "selected" : ""}>${monthLbl(k + "-01")}</option>`).join("")}
       </select><div class="covers" id="opPrev"></div>`)}
-      <div class="hint"><b>Only the first month:</b> the month starting on the admission day is paid, and the next fee is due on the same day next month (admitted 16 Nov → next due 16 Dec). If a hostel fee payment is already saved for a student, that payment is their first month.<br><br>
-        A month starts on the student's due day. For a student admitted on 15 Nov, "Nov" means 15 Nov to 14 Dec.</div>`,
+      <div class="hint">A month starts on the student's due day. For a student admitted on 15 Nov, "Nov" means 15 Nov to 14 Dec.</div>`,
     onInit(form){
       const sel = form.elements.upto;
       const show = () => { const d = dueWith(sel.value);
@@ -2000,11 +1996,6 @@ function oldPaidForm(ids){
     },
     async onSubmit(v){
       V.stSel = [];
-      if (v.upto === "FIRST") {
-        enqueue("setPaidBefore", "students", { ids: list.map(s => s.id), first: true });
-        toast(`${list.length > 1 ? list.length + " students: f" : "F"}irst month marked as paid · next fee due the same day next month`);
-        return;
-      }
       const date = endOf(v.upto);
       enqueue("setPaidBefore", "students", { ids: list.map(s => s.id), date });
       toast(date ? `${list.length > 1 ? list.length + " students: f" : "F"}ees marked paid up to ${monthLbl(date)}` : "Old paid months cleared");
@@ -2024,7 +2015,7 @@ function monthPayForm({ f, pay, title, sub, question, amountLabel, save }){
   const showAdv = !dueOpen.length || advOpen.some(it => chosen.has(it.key));
   const row = it => `
     <label class="mrow"><input type="checkbox" data-m="${it.key}" data-left="${it.left}" data-label="${esc(it.label)}" ${chosen.has(it.key) ? "checked" : ""}>
-      <span class="mname">${esc(it.label)}</span><span class="sub">due ${fmtD(it.due)}</span><span class="sp"></span>${stBadge(it)}
+      <span class="mname">${esc(it.label)}</span><span class="sub">${it.from && it.to ? fmtD(it.from) + " – " + fmtD(it.to) + " · " : ""}due ${fmtD(it.due)}</span><span class="sp"></span>${stBadge(it)}
       <span class="mamt">${money(it.left)}</span></label>`;
   const rows = (dueOpen.length ? `<div class="mlist">${dueOpen.map(row).join("")}</div>` : `<div class="note">${ic("checkc")}<div>No month is due now${f.paidTill ? " · paid up to " + esc(f.paidTill) : ""}. You can take an advance payment below.</div></div>`) +
     (advOpen.length ? (dueOpen.length ? `<button type="button" class="btn ghost sm" id="mAdv" style="margin-top:8px${showAdv ? ";display:none" : ""}">${ic("plus")}Paying in advance? Show next months</button>` : "") +
