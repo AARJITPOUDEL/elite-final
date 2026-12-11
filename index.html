@@ -729,7 +729,7 @@ function paintSync(){
   else if (lastOk) el.innerHTML = ic("cloud") + "Saved " + new Date(lastOk).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"});
   else el.textContent = "";
 }
-const APP_VERSION = "2026-12-11a";   // must match APP_VERSION in Code.gs
+const APP_VERSION = "2026-12-11b";   // must match APP_VERSION in Code.gs
 function setData(d){
   LAST = d;
   DATA = JSON.parse(JSON.stringify(d));
@@ -1021,7 +1021,14 @@ function feeBadge(f){
   if (f.status === "today")   return `<span class="bd red"><span class="dot"></span>Due today</span>`;
   if (f.status === "soon")    { const d = daysBetween(today(), f.next.due); return `<span class="bd amber"><span class="dot"></span>Due ${d === 1 ? "tomorrow" : "in " + d + " days"}</span>`; }
   if (f.status === "left")    return `<span class="bd">Left</span>`;
+  if (!f.paidTill && !(f.paidTotal > 0)) return "";   // nothing paid yet (first month still running): no status
   return `<span class="bd green"><span class="dot"></span>Paid</span>`;
+}
+function dueDateCell(s, f){
+  if (!f || s.status === "Left") return '<span class="muted">—</span>';
+  if (f.outstanding > 0 && f.oldest) return `<span class="neg strong">${fmtD(f.oldest.due)}</span>`;
+  if (f.next) return `<span class="strong">${fmtD(f.next.due)}</span>`;
+  return '<span class="muted">—</span>';
 }
 function lateText(f){
   if (f.status === "today") return "Due today";
@@ -1176,12 +1183,12 @@ function renderStudents(){
       <span class="muted">${V.stSel.length === all.length ? "(all students)" : ""}</span><div class="sp"></div>
       <button class="btn ghost sm" data-act="stClearSel">Clear selection</button>
       <button class="btn outline sm" data-act="bulkOldPaid">${ic("checkc")}Mark old months paid</button></div>` : "") +
-    `<table class="t"><thead><tr>${pick ? `<th style="width:40px" data-nopen><input type="checkbox" id="stPickAll" title="Select all shown" ${allPicked ? "checked" : ""}></th>` : ""}<th>Student</th><th class="hide-s">Phone</th><th class="hide-s">Stay / training</th><th class="hide-s">Fee from</th><th class="r hide-s">Hostel fee</th><th>Status</th><th class="r">Due</th><th style="width:40px"></th></tr></thead><tbody>
+    `<table class="t"><thead><tr>${pick ? `<th style="width:40px" data-nopen><input type="checkbox" id="stPickAll" title="Select all shown" ${allPicked ? "checked" : ""}></th>` : ""}<th>Student</th><th>Due date</th><th class="hide-s">Stay / training</th><th class="hide-s">Fee from</th><th class="r hide-s">Hostel fee</th><th>Status</th><th class="r">Due</th><th style="width:40px"></th></tr></thead><tbody>
     ${list.map(s => { const f = FEES[s.id]; return `
     <tr class="click srow ${V.stSel.indexOf(s.id) >= 0 ? "picked" : ""}" data-act="openStudent" data-id="${esc(s.id)}">
       ${pick ? `<td data-nopen><input type="checkbox" data-pick="${esc(s.id)}" ${V.stSel.indexOf(s.id) >= 0 ? "checked" : ""}></td>` : ""}
       <td><div class="person"><div class="avatar">${esc(initials(s.name))}</div><div><div class="strong">${esc(s.name)}</div><div class="sub">${esc(s.id)}</div></div></div></td>
-      <td class="hide-s nw">${esc(s.phone)}</td>
+      <td class="nw">${dueDateCell(s, f)}</td>
       <td class="hide-s nw">${s.residence ? `<span class="bd ${s.residence === "Living in" ? "blue" : ""}">${esc(s.residence)}</span> ` : ""}${s.training ? `<span class="bd">${esc(s.training)}</span>` : ""}${!s.residence && !s.training ? '<span class="muted">—</span>' : ""}</td>
       <td class="hide-s nw">${fmtD(s.admissionDate)}</td>
       <td class="r hide-s num nw">${money((Number(s.monthlyFee) || 0))}</td>
